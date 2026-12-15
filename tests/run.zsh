@@ -2,7 +2,7 @@
 emulate -L zsh
 
 root=${${(%):-%x}:A:h:h}
-for f in config lexer alias man prompt claude render widget; do
+for f in config lexer alias man prompt claude ai render paste rewrite widget; do
   source "$root/lib/$f.zsh"
 done
 
@@ -47,7 +47,7 @@ assert_array() {
 }
 
 work=$(mktemp -d "${TMPDIR:-/tmp}/nandakke-test.XXXXXX")
-trap 'rm -rf -- "$work"' EXIT
+trap 'zmodload zsh/zpty 2>/dev/null; zpty -d 2>/dev/null; rm -rf -- "$work"' EXIT
 
 # 字句解析
 nandakke_lex_tokens 'echo "a # b" | grep foo\ bar # comment'
@@ -205,11 +205,180 @@ if nandakke_lex_option_at_cursor 'grep foo' 5; then fail "argument not option" "
 nandakke_lex_strip_comment_lines $'echo a\n# note\nls # inline'
 assert_eq "strip comment lines" "$reply[1]" $'echo a\nls # inline'
 
+# キー割り当て
+key=$(zsh -f -c "zmodload zsh/zle; source ${(q)root}/nandakke.zsh; bindkey '^M'")
+assert_eq "default enter binding" "$key" '"^M" nandakke-rewrite'
+key=$(zsh -f -c "zmodload zsh/zle; source ${(q)root}/nandakke.zsh; bindkey '^J'")
+assert_eq "default ctrl-j untouched" "$key" '"^J" accept-line'
+key=$(NANDAKKE_NO_DEFAULT_KEYS=1 zsh -f -c "zmodload zsh/zle; source ${(q)root}/nandakke.zsh; bindkey '^M'")
+assert_eq "no default keys leaves enter" "$key" '"^M" accept-line'
+
 # プロンプト
 nandakke_build_explain_prompt 'ls -la' '' '-la'
 if [[ $reply[1] == *'オプション -la'* ]]; then pass "prompt focuses option"; else fail "prompt focuses option" "$reply[1]"; fi
 nandakke_build_explain_prompt 'ls -la' '' ''
 if [[ $reply[1] == *'1行ずつ'* ]]; then pass "prompt explains parts"; else fail "prompt explains parts" "$reply[1]"; fi
+
+# # の書き換え・生成の判定
+check_rewrite() {
+  local label=$1 buf=$2 expect=$3 want_cmd=${4:-} want_desire=${5:-}
+  nandakke_paste_clear
+  if nandakke_rewrite_analyze "$buf"; then
+    if [[ $expect == none ]]; then
+      fail "$label" "expected none, got $NANDAKKE_REWRITE_MODE"
+    elif [[ $NANDAKKE_REWRITE_MODE != $expect || $NANDAKKE_REWRITE_COMMAND != "$want_cmd" || $NANDAKKE_REWRITE_DESIRE != "$want_desire" ]]; then
+      fail "$label" "got mode=$NANDAKKE_REWRITE_MODE cmd=[$NANDAKKE_REWRITE_COMMAND] desire=[$NANDAKKE_REWRITE_DESIRE]"
+    else
+      pass "$label"
+    fi
+  else
+    if [[ $expect == none ]]; then pass "$label"; else fail "$label" "expected $expect, got none"; fi
+  fi
+}
+check_rewrite "rewrite target" 'grep foo # -r も' rewrite 'grep foo' '-r も'
+check_rewrite "rewrite option name desire" 'grep -r foo # -w も' rewrite 'grep -r foo' '-w も'
+check_rewrite "rewrite goal desire" 'grep -r foo # .ts だけ、行番号も' rewrite 'grep -r foo' '.ts だけ、行番号も'
+check_rewrite "rewrite remove desire" 'grep -r foo # -r いらない' rewrite 'grep -r foo' '-r いらない'
+check_rewrite "rewrite replace desire" 'grep -r foo # 再帰じゃなくてカレントだけ' rewrite 'grep -r foo' '再帰じゃなくてカレントだけ'
+check_rewrite "chained rewrite after replacement" 'grep -r foo # -w も' rewrite 'grep -r foo' '-w も'
+check_rewrite "generate target" '# .ts だけ' generate '' '.ts だけ'
+check_rewrite "generate with leading spaces" '  # ls を詳しく' generate '' 'ls を詳しく'
+check_rewrite "quote hash not target" 'echo "#"' none
+check_rewrite "single quote hash not target" "echo '#'" none
+check_rewrite "url hash not target" 'curl https://x/#frag' none
+check_rewrite "escaped hash not target" 'echo \#' none
+check_rewrite "hash in word not target" 'echo hi#notcomment' none
+check_rewrite "multiline not target" $'echo a\nls # d' none
+check_rewrite "heredoc not target" $'cat <<EOF\n# comment\nEOF' none
+check_rewrite "empty comment not target" 'echo hi #   ' none
+check_rewrite "quoted hash with comment" 'echo "a # b" # real' rewrite 'echo "a # b"' 'real'
+check_rewrite "parameter expansion hash" 'echo ${#var} # hi' rewrite 'echo ${#var}' 'hi'
+
+# 貼り付けたコメントの判定
+nandakke_paste_clear
+nandakke_paste_record_text 'grep foo # -r も'
+if nandakke_rewrite_analyze 'grep foo # -r も'; then
+  fail "pasted comment excluded" "handled as $NANDAKKE_REWRITE_MODE"
+else
+  pass "pasted comment excluded"
+fi
+if nandakke_rewrite_analyze 'grep bar # -r も'; then
+  fail "pasted comment stays excluded after command edit" "handled as $NANDAKKE_REWRITE_MODE"
+else
+  pass "pasted comment stays excluded after command edit"
+fi
+if nandakke_rewrite_analyze 'grep foo # -r も more' && [[ $NANDAKKE_REWRITE_MODE == rewrite && $NANDAKKE_REWRITE_DESIRE == '-r も more' ]]; then
+  pass "comment manually extended is target"
+else
+  fail "comment manually extended is target" "mode=$NANDAKKE_REWRITE_MODE desire=[$NANDAKKE_REWRITE_DESIRE]"
+fi
+if nandakke_rewrite_analyze 'grep foo # 別の希望' && [[ $NANDAKKE_REWRITE_MODE == rewrite && $NANDAKKE_REWRITE_DESIRE == '別の希望' ]]; then
+  pass "pasted comment rewritten is target"
+else
+  fail "pasted comment rewritten is target" "mode=$NANDAKKE_REWRITE_MODE desire=[$NANDAKKE_REWRITE_DESIRE]"
+fi
+nandakke_paste_clear
+nandakke_paste_record_text 'grep foo'
+if nandakke_rewrite_analyze 'grep foo # -r も' && [[ $NANDAKKE_REWRITE_MODE == rewrite ]]; then
+  pass "comment added after paste is target"
+else
+  fail "comment added after paste is target" "mode=$NANDAKKE_REWRITE_MODE"
+fi
+nandakke_paste_clear
+nandakke_paste_record_text 'echo hi # pasted'
+nandakke_paste_clear
+if nandakke_rewrite_analyze 'echo hi # pasted' && [[ $NANDAKKE_REWRITE_MODE == rewrite ]]; then
+  pass "paste record cleared for next line"
+else
+  fail "paste record cleared for next line" "mode=$NANDAKKE_REWRITE_MODE"
+fi
+nandakke_paste_clear
+nandakke_paste_record_text 'echo hi # pasted'
+BUFFER=''
+_nandakke_zle_line_pre_redraw
+if nandakke_rewrite_analyze 'echo hi # pasted' && [[ $NANDAKKE_REWRITE_MODE == rewrite ]]; then
+  pass "paste record cleared after buffer edit"
+else
+  fail "paste record cleared after buffer edit" "mode=$NANDAKKE_REWRITE_MODE"
+fi
+unset BUFFER
+nandakke_paste_clear
+nandakke_paste_record_text 'echo hi # pasted'
+_nandakke_zle_line_init
+if nandakke_rewrite_analyze 'echo hi # pasted' && [[ $NANDAKKE_REWRITE_MODE == rewrite ]]; then
+  pass "paste record cleared by line init"
+else
+  fail "paste record cleared by line init" "mode=$NANDAKKE_REWRITE_MODE"
+fi
+nandakke_paste_clear
+nandakke_paste_record_text 'grep foo # list'
+if nandakke_rewrite_analyze 'grep foo # list'; then
+  fail "ai returned trailing comment does not retrigger" "handled as $NANDAKKE_REWRITE_MODE"
+else
+  pass "ai returned trailing comment does not retrigger"
+fi
+nandakke_paste_clear
+
+# AI 出力の読み取り
+nandakke_parse_rewrite_output $'NANDAKKE_COMMAND\ngrep -r foo\nNANDAKKE_EXPLANATION\n-r を足しました。\n別の解釈: foo も再帰。'
+assert_eq "rewrite output parse status" "$?" '0'
+assert_eq "rewrite output kind command" "$NANDAKKE_REWRITE_KIND" 'command'
+assert_eq "rewrite output command" "$NANDAKKE_REWRITE_OUTPUT_COMMAND" 'grep -r foo'
+assert_eq "rewrite output explanation" "$NANDAKKE_REWRITE_EXPLANATION" $'-r を足しました。\n別の解釈: foo も再帰。'
+nandakke_parse_rewrite_output $'\n\nNANDAKKE_COMMAND\nls -la\nNANDAKKE_EXPLANATION\n詳細を表示します。\n'
+assert_eq "rewrite output trim blank edges" "$NANDAKKE_REWRITE_OUTPUT_COMMAND" 'ls -la'
+nandakke_parse_rewrite_output $'NANDAKKE_IMPOSSIBLE\nこのコマンドではできません。\n代わりに ls を使ってください。'
+assert_eq "impossible output parse status" "$?" '0'
+assert_eq "impossible output kind" "$NANDAKKE_REWRITE_KIND" 'impossible'
+assert_eq "impossible output explanation" "$NANDAKKE_REWRITE_EXPLANATION" $'このコマンドではできません。\n代わりに ls を使ってください。'
+for bad in \
+  'こんにちは' \
+  $'NANDAKKE_COMMAND\ngrep -r foo' \
+  $'NANDAKKE_COMMAND\n\nNANDAKKE_EXPLANATION\n説明' \
+  $'NANDAKKE_COMMAND\ngrep -r foo\nNANDAKKE_EXPLANATION\n' \
+  $'NANDAKKE_IMPOSSIBLE\n' \
+  ''; do
+  if nandakke_parse_rewrite_output "$bad"; then
+    fail "malformed output rejected" "accepted: $bad"
+  else
+    pass "malformed output rejected"
+  fi
+done
+assert_eq "malformed output leaves state invalid" "$NANDAKKE_REWRITE_KIND" 'invalid'
+if nandakke_parse_rewrite_output $'NANDAKKE_COMMAND\ngrep foo\nbar\nNANDAKKE_EXPLANATION\n説明'; then
+  fail "multiline command rejected" "accepted"
+else
+  pass "multiline command rejected"
+fi
+
+# 書き換え・生成のプロンプト
+nandakke_build_rewrite_prompt rewrite 'grep foo' 'grep foo' '-r も'
+if [[ $reply[1] == *'希望: -r も'* && $reply[1] == *'man や --help の全文'* && $reply[1] == *'別の解釈'* ]]; then
+  pass "rewrite prompt includes desire and man note"
+else
+  fail "rewrite prompt includes desire and man note" "$reply[1]"
+fi
+nandakke_build_rewrite_prompt generate '' '' 'ls を詳しく'
+if [[ $reply[1] == *'希望: ls を詳しく'* && $reply[1] == *'生成'* && $reply[1] != *'man や --help の全文'* ]]; then
+  pass "generate prompt has no man note"
+else
+  fail "generate prompt has no man note" "$reply[1]"
+fi
+
+# 直後の Enter 破棄
+assert_eq "enter suppress default seconds" "$NANDAKKE_ENTER_SUPPRESS_SECONDS" '0.3'
+_nandakke_rewrite_guard_until=100.3
+if nandakke_rewrite_enter_suppressed 100.0 && nandakke_rewrite_enter_suppressed 100.3 && ! nandakke_rewrite_enter_suppressed 100.31; then
+  pass "enter suppressed within 0.3 seconds"
+else
+  fail "enter suppressed within 0.3 seconds" "guard=$_nandakke_rewrite_guard_until"
+fi
+_nandakke_rewrite_guard_until=0
+if nandakke_rewrite_enter_suppressed 100.0; then
+  fail "enter allowed without guard" "suppressed"
+else
+  pass "enter allowed without guard"
+fi
 
 # claude 呼び出しの差し替えと JSON 解析
 fixture='{"type":"result","usage":{"input_tokens":2,"cache_creation_input_tokens":593,"cache_read_input_tokens":0,"output_tokens":4,"output_tokens_details":{"thinking_tokens":0},"iterations":[{"input_tokens":99}]},"is_error":false,"result":"grep: 検索します。\n-r: 再帰的に検索します。\n\"quote\""}'
@@ -234,6 +403,8 @@ assert_eq "claude input tokens" "$NANDAKKE_CLAUDE_INPUT_TOKENS" '595'
 assert_eq "claude output tokens" "$NANDAKKE_CLAUDE_OUTPUT_TOKENS" '4'
 NANDAKKE_MODEL=sonnet nandakke_claude_args 'p'
 if [[ ${reply[(Ie)sonnet]} -gt 0 ]]; then pass "NANDAKKE_MODEL override"; else fail "NANDAKKE_MODEL override" "${reply[*]}"; fi
+nandakke_claude_args 'p' "$NANDAKKE_REWRITE_SYSTEM_PROMPT"
+if [[ ${reply[(Ie)$NANDAKKE_REWRITE_SYSTEM_PROMPT]} -gt 0 ]]; then pass "claude args use custom system prompt"; else fail "claude args use custom system prompt" "${reply[*]}"; fi
 if nandakke_claude_parse_json '{"is_error":true,"result":"boom"}'; then fail "claude error json rejected" "returned success"; else pass "claude error json rejected"; fi
 assert_eq "claude error result" "$NANDAKKE_CLAUDE_ERROR" 'boom'
 nandakke_claude_parse_json '{"is_error": false, "usage": {"iterations": [{"input_tokens": 999}], "input_tokens": 3, "output_tokens": 7}, "result": "ok"}'
@@ -251,6 +422,224 @@ else
   fail "error log written" "$log_content"
 fi
 NANDAKKE_CACHE_DIR=$saved_cache
+
+# 擬似端末での統合テスト
+zmodload zsh/zpty 2>/dev/null
+mkdir -p "$work/bin" "$work/home" "$work/cache"
+cat > "$work/bin/grep" <<SH
+#!/bin/sh
+printf '%s\n' "RAN \$*" >> "$work/grep_ran"
+case "\$*" in
+  *pasted*) printf '%s\n' "PASTED OUTPUT" ;;
+  *) printf '%s\n' "GREP OUTPUT" ;;
+esac
+SH
+chmod +x "$work/bin/grep"
+cat > "$work/bin/ls" <<SH
+#!/bin/sh
+printf '%s\n' "RAN \$*" >> "$work/ls_ran"
+printf '%s\n' "LS FAKE"
+SH
+chmod +x "$work/bin/ls"
+cat > "$work/bin/man" <<'SH'
+#!/bin/sh
+printf 'FAKE MAN %s\n' "$1"
+SH
+chmod +x "$work/bin/man"
+cat > "$work/fake_claude" <<SH
+#!/bin/sh
+cat > "$work/claude_stdin"
+printf 'call\n' >> "$work/claude_calls"
+case "\$*" in
+  *キャンセル*)
+    sleep 5
+    result='NANDAKKE_COMMAND\ngrep -r foo\nNANDAKKE_EXPLANATION\n-r を足しました。'
+    ;;
+  *'希望: ls を詳しく'*)
+    result='NANDAKKE_COMMAND\nls -la\nNANDAKKE_EXPLANATION\n詳細を表示します。'
+    ;;
+  *)
+    result='NANDAKKE_COMMAND\ngrep -r foo\nNANDAKKE_EXPLANATION\n-r を足しました。'
+    ;;
+esac
+printf '{"type":"result","usage":{"input_tokens":10,"output_tokens":5},"is_error":false,"result":"%s"}\n' "\$result"
+SH
+chmod +x "$work/fake_claude"
+
+pty_out=''
+pty_buf=''
+pty_read_until() {
+  local name=$1 pattern=$2 timeout=${3:-5}
+  local buf='' chunk clean now deadline
+  _nandakke_now_seconds
+  now=$reply[1]
+  deadline=$(( now + timeout ))
+  while :; do
+    while zpty -r -t "$name" chunk 2>/dev/null; do
+      buf+=$chunk
+    done
+    nandakke_strip_control_chars "$buf"
+    clean=$reply[1]
+    if [[ $clean == *$pattern* ]]; then
+      pty_out=$clean
+      pty_buf=$buf
+      return 0
+    fi
+    _nandakke_now_seconds
+    now=$reply[1]
+    if (( now > deadline )); then
+      pty_out=$clean
+      pty_buf=$buf
+      return 1
+    fi
+    sleep 0.02
+  done
+}
+pty_drain() {
+  local name=$1 chunk
+  while zpty -r -t "$name" chunk 2>/dev/null; do :; done
+}
+pty_write() {
+  zpty -w -n "$1" "$2"
+}
+
+zsh_bin=$(whence -p zsh)
+pty_name=ndkpty
+pty_cmd="env PS1='NDK> ' HOME=$work/home LANG=C.UTF-8 TERM=xterm-256color NANDAKKE_ENTER_SUPPRESS_SECONDS=2 NANDAKKE_CLAUDE_BIN=$work/fake_claude NANDAKKE_CACHE_DIR=$work/cache PATH=$work/bin:/usr/bin:/bin $zsh_bin -f"
+if zpty -b "$pty_name" "$pty_cmd"; then
+  pty_read_until "$pty_name" 'NDK> ' 5 >/dev/null 2>&1 || true
+  pty_write "$pty_name" "source ${(q)root}/nandakke.zsh; print -r -- \"NDK\"'_READY'"$'\n'
+  if pty_read_until "$pty_name" 'NDK_READY' 5; then
+    pass "pty shell sourced nandakke"
+  else
+    fail "pty shell sourced nandakke" "$pty_out"
+  fi
+
+  pty_drain "$pty_name"
+  pty_write "$pty_name" 'grep foo # -r も'$'\r\r'
+  if pty_read_until "$pty_name" 'grep -r foo' 5 && [[ $pty_out == *'-r を足しました。'* && $pty_out == *'トークン数: 15'* ]]; then
+    pass "pty rewrite replaces input and shows explanation"
+  else
+    fail "pty rewrite replaces input and shows explanation" "$pty_out"
+  fi
+  if [[ ! -f "$work/grep_ran" ]]; then
+    pass "pty rewritten command is not executed"
+  else
+    fail "pty rewritten command is not executed" "$(cat -- "$work/grep_ran")"
+  fi
+  if grep -q 'FAKE MAN grep' "$work/claude_stdin"; then
+    pass "pty rewrite passes man material"
+  else
+    fail "pty rewrite passes man material" "$(cat -- "$work/claude_stdin")"
+  fi
+  sleep 0.1
+  pty_drain "$pty_name"
+  pty_write "$pty_name" $'\r'
+  sleep 0.2
+  if [[ ! -f "$work/grep_ran" ]] && [[ $(wc -l < "$work/claude_calls") == 1 ]]; then
+    pass "pty enter right after rewrite is discarded"
+  else
+    fail "pty enter right after rewrite is discarded" "ran=$(cat -- "$work/grep_ran" 2>/dev/null) calls=$(wc -l < "$work/claude_calls")"
+  fi
+
+  pty_drain "$pty_name"
+  pty_write "$pty_name" $'\x1f'
+  sleep 0.1
+  pty_drain "$pty_name"
+  pty_write "$pty_name" $'\x0c'
+  if pty_read_until "$pty_name" 'grep foo # -r も' 5; then
+    pass "pty undo restores original input"
+  else
+    fail "pty undo restores original input" "$pty_out"
+  fi
+
+  pty_drain "$pty_name"
+  pty_write "$pty_name" $'\n'
+  if pty_read_until "$pty_name" 'GREP OUTPUT' 5; then
+    pass "pty ctrl-j executes without rewrite"
+  else
+    fail "pty ctrl-j executes without rewrite" "$pty_out"
+  fi
+  if [[ -f "$work/grep_ran" ]] && [[ $(wc -l < "$work/claude_calls") == 1 ]]; then
+    pass "pty ctrl-j does not call ai"
+  else
+    fail "pty ctrl-j does not call ai" "ran=$(cat -- "$work/grep_ran" 2>/dev/null) calls=$(wc -l < "$work/claude_calls")"
+  fi
+
+  pty_drain "$pty_name"
+  pty_write "$pty_name" '_nandakke_rewrite_guard_until=0'$'\n'
+  pty_read_until "$pty_name" 'NDK> ' 3 >/dev/null 2>&1 || true
+  rm -f -- "$work/grep_ran"
+  pty_drain "$pty_name"
+  pty_write "$pty_name" $'\e[200~grep foo # pasted\e[201~'
+  sleep 0.2
+  pty_write "$pty_name" $'\r'
+  if pty_read_until "$pty_name" 'PASTED OUTPUT' 5 && [[ -f "$work/grep_ran" ]] && [[ $(wc -l < "$work/claude_calls") == 1 ]]; then
+    pass "pty pasted comment is executed normally"
+  else
+    fail "pty pasted comment is executed normally" "ran=$(cat -- "$work/grep_ran" 2>/dev/null) calls=$(wc -l < "$work/claude_calls") out=[$pty_out]"
+  fi
+
+  pty_read_until "$pty_name" 'NDK> ' 3 >/dev/null 2>&1 || true
+  calls_before_cancel=$(wc -l < "$work/claude_calls")
+  pty_drain "$pty_name"
+  pty_write "$pty_name" 'grep foo # キャンセル'$'\r'
+  _nandakke_now_seconds
+  cancel_deadline=$(( reply[1] + 3 ))
+  while (( $(wc -l < "$work/claude_calls") <= calls_before_cancel )); do
+    _nandakke_now_seconds
+    (( reply[1] > cancel_deadline )) && break
+    sleep 0.02
+  done
+  sleep 0.4
+  pty_write "$pty_name" $'\x03'
+  if pty_read_until "$pty_name" '中止しました' 5; then
+    pty_drain "$pty_name"
+    pty_write "$pty_name" $'\x0c'
+    if pty_read_until "$pty_name" 'NDK> grep foo # キャンセル' 5; then
+      pass "pty ctrl-c cancels rewrite keeping input"
+    else
+      fail "pty ctrl-c cancels rewrite keeping input" "$pty_out"
+    fi
+  else
+    fail "pty ctrl-c cancels rewrite keeping input" "$pty_out"
+  fi
+  pty_write "$pty_name" $'\x15'
+  sleep 0.1
+  pty_drain "$pty_name"
+  calls_before_generation=$(wc -l < "$work/claude_calls")
+
+  pty_write "$pty_name" '# ls を詳しく'$'\r'
+  if pty_read_until "$pty_name" 'ls -la' 5 && [[ $pty_out == *'詳細を表示します。'* ]]; then
+    pass "pty generation puts command into input"
+  else
+    fail "pty generation puts command into input" "$pty_out"
+  fi
+  if [[ ! -f "$work/ls_ran" ]]; then
+    pass "pty generated command is not executed"
+  else
+    fail "pty generated command is not executed" "$(cat -- "$work/ls_ran")"
+  fi
+  if [[ ! -s "$work/claude_stdin" ]]; then
+    pass "pty generation passes no man material"
+  else
+    fail "pty generation passes no man material" "$(cat -- "$work/claude_stdin")"
+  fi
+  calls_after_generation=$(wc -l < "$work/claude_calls")
+  sleep 0.1
+  pty_drain "$pty_name"
+  pty_write "$pty_name" $'\r'
+  sleep 0.2
+  if [[ ! -f "$work/ls_ran" ]] && [[ $(wc -l < "$work/claude_calls") == $calls_after_generation ]]; then
+    pass "pty enter right after generation is discarded"
+  else
+    fail "pty enter right after generation is discarded" "ran=$(cat -- "$work/ls_ran" 2>/dev/null) calls=$(wc -l < "$work/claude_calls") want=$calls_after_generation"
+  fi
+
+  zpty -d "$pty_name" 2>/dev/null
+else
+  fail "pty shell started" "zpty failed"
+fi
 
 if (( failed )); then
   print -r -- "$passed passed, $failed failed"

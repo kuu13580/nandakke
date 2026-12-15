@@ -1,19 +1,3 @@
-_nandakke_remove_file() {
-  if (( ${+builtins[zf_rm]} )); then
-    zf_rm -f -- "$1"
-  else
-    rm -f -- "$1"
-  fi
-}
-
-_nandakke_drain_input() {
-  local k count=0
-  while (( count < 1000 )); do
-    read -t 0.01 -k 1 k 2>/dev/null || break
-    (( count++ ))
-  done
-}
-
 nandakke-explain() {
   emulate -L zsh
   local buf=$BUFFER cursor=$CURSOR
@@ -24,45 +8,53 @@ nandakke-explain() {
   nandakke_lex_option_at_cursor "$buf" "$cursor" && option=$reply[1]
   nandakke_build_explain_prompt "$buf" "$expanded" "$option"
   local ai_prompt=$reply[1]
-  local errfile json err st flag=0
-  errfile="${TMPDIR:-/tmp}/nandakke.$$.$RANDOM"
-  (: >| "$errfile") 2>/dev/null || errfile=''
-  trap 'flag=1' INT
-  if [[ -n $errfile ]]; then
-    json=$(nandakke_claude_call "$ai_prompt" "$material" 2>"$errfile")
-  else
-    json=$(nandakke_claude_call "$ai_prompt" "$material")
-  fi
-  st=$?
-  trap - INT
-  _nandakke_drain_input
-  if (( flag || st == 130 )); then
-    [[ -n $errfile ]] && _nandakke_remove_file "$errfile"
-    zle -I
-    print -r -- "nandakke: 中止しました"
-    return 0
-  fi
-  if (( st != 0 )); then
-    err=''
-    if [[ -n $errfile && -s $errfile ]]; then
-      err=$(<"$errfile")
-    fi
-    [[ -n $errfile ]] && _nandakke_remove_file "$errfile"
-    nandakke_strip_control_chars "${err:-claude の実行に失敗しました (exit $st)}"
-    nandakke_report_error "$reply[1]"
-    zle -I
-    print -rl -- "${reply[@]}"
-    return 0
-  fi
-  [[ -n $errfile ]] && _nandakke_remove_file "$errfile"
-  if ! nandakke_claude_parse_json "$json"; then
-    nandakke_report_error "${NANDAKKE_CLAUDE_ERROR:-claude の応答を解釈できませんでした}"
-    zle -I
-    print -rl -- "${reply[@]}"
-    return 0
-  fi
-  nandakke_render_lines "$NANDAKKE_CLAUDE_RESULT"
+  nandakke_ai_call_widget "$ai_prompt" "$material" "$NANDAKKE_SYSTEM_PROMPT"
+  [[ $NANDAKKE_AI_STATUS == ok ]] || return 0
+  nandakke_render_lines "$NANDAKKE_AI_RESULT"
   zle -I
   print -rl -- "${reply[@]}"
+  return 0
+}
+
+nandakke-rewrite() {
+  emulate -L zsh
+  _nandakke_now_seconds
+  if nandakke_rewrite_enter_suppressed "$reply[1]"; then
+    return 0
+  fi
+  if ! nandakke_rewrite_analyze "$BUFFER"; then
+    zle ${NANDAKKE_ENTER_FALLBACK:-accept-line}
+    return 0
+  fi
+  local mode=$NANDAKKE_REWRITE_MODE command=$NANDAKKE_REWRITE_COMMAND desire=$NANDAKKE_REWRITE_DESIRE
+  local expanded='' material=''
+  if [[ $mode == rewrite ]]; then
+    nandakke_man_gather "$command"
+    expanded=$NANDAKKE_MAN_EXPANDED
+    material=$NANDAKKE_MAN_MATERIAL
+  else
+    nandakke_man_clear
+  fi
+  nandakke_build_rewrite_prompt "$mode" "$command" "$expanded" "$desire"
+  local ai_prompt=$reply[1]
+  nandakke_ai_call_widget "$ai_prompt" "$material" "$NANDAKKE_REWRITE_SYSTEM_PROMPT"
+  [[ $NANDAKKE_AI_STATUS == ok ]] || return 0
+  if ! nandakke_parse_rewrite_output "$NANDAKKE_AI_RESULT"; then
+    nandakke_report_error "${NANDAKKE_REWRITE_ERROR:-AI の応答を解釈できませんでした}"
+    zle -I
+    print -rl -- "${reply[@]}"
+    return 0
+  fi
+  nandakke_render_lines "$NANDAKKE_REWRITE_EXPLANATION"
+  local -a lines=("${reply[@]}")
+  zle -I
+  print -rl -- "${lines[@]}"
+  if [[ $NANDAKKE_REWRITE_KIND == command ]]; then
+    BUFFER=$NANDAKKE_REWRITE_OUTPUT_COMMAND
+    CURSOR=${#BUFFER}
+    nandakke_paste_clear
+    nandakke_paste_record_text "$BUFFER"
+    nandakke_rewrite_set_guard
+  fi
   return 0
 }

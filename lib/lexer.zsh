@@ -168,3 +168,36 @@ nandakke_lex_strip_comment_lines() {
   done
   reply=("$out")
 }
+
+nandakke_lex_trim_text() {
+  emulate -L zsh
+  local s=$1
+  s=${s#"${s%%[![:space:]]*}"}
+  s=${s%"${s##*[![:space:]]}"}
+  reply=("$s")
+}
+
+nandakke_lex_split_comment() {
+  emulate -L zsh
+  local text=$1
+  while [[ $text == *$'\n' ]]; do
+    text=${text%$'\n'}
+  done
+  [[ -n $text ]] || return 1
+  local line=${text##*$'\n'}
+  local -a tokens
+  tokens=(${(Z+c+)line})
+  (( ${#tokens} )) || return 1
+  local last=${tokens[-1]}
+  nandakke_lex_is_comment_token "$last" || return 1
+  local len=${#line} clen=${#last}
+  local start=$(( len - clen + 1 ))
+  (( start >= 1 )) || return 1
+  [[ ${line[$start,$len]} == "$last" ]] || return 1
+  local prefix=''
+  if (( start > 1 )); then
+    prefix=${line[1,$((start-1))]}
+  fi
+  reply=("$prefix" "$last")
+  return 0
+}

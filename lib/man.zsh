@@ -68,6 +68,12 @@ typeset -g NANDAKKE_MAN_MATERIAL
 typeset -g NANDAKKE_MAN_EXPANDED
 typeset -ga NANDAKKE_MAN_SOURCES
 
+nandakke_man_clear() {
+  NANDAKKE_MAN_MATERIAL=''
+  NANDAKKE_MAN_EXPANDED=''
+  NANDAKKE_MAN_SOURCES=()
+}
+
 nandakke_man_gather_from_tokens() {
   emulate -L zsh
   local -a records labels sources names texts page_keys page_names page_texts page_sizes

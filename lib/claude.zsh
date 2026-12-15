@@ -1,6 +1,6 @@
 nandakke_claude_args() {
   emulate -L zsh
-  local request_prompt=$1
+  local request_prompt=$1 system_prompt=${2:-$NANDAKKE_SYSTEM_PROMPT}
   reply=(
     -p
     --model "${NANDAKKE_MODEL:-haiku}"
@@ -9,7 +9,7 @@ nandakke_claude_args() {
     --tools ""
     --strict-mcp-config
     --no-session-persistence
-    --system-prompt "$NANDAKKE_SYSTEM_PROMPT"
+    --system-prompt "$system_prompt"
     "$request_prompt"
   )
 }
@@ -21,9 +21,9 @@ nandakke_claude_exec() {
 
 nandakke_claude_call() {
   emulate -L zsh
-  local request_prompt=$1 material=$2
+  local request_prompt=$1 material=$2 system_prompt=${3:-}
   local -a args
-  nandakke_claude_args "$request_prompt"
+  nandakke_claude_args "$request_prompt" "$system_prompt"
   args=("${reply[@]}")
   printf '%s' "$material" | nandakke_claude_exec "${args[@]}"
 }

@@ -17,3 +17,43 @@ nandakke_build_explain_prompt() {
   p+=$'\n'"man や --help の全文を標準入力で渡します。"
   reply=("$p")
 }
+
+typeset -g NANDAKKE_REWRITE_SYSTEM_PROMPT='あなたは zsh のコマンドラインを日本語で手直し・生成するアシスタントです。入力されたコマンド、希望、標準入力で渡された man や --help の内容だけを根拠にしてください。推測で存在しないオプションを作らず、資料にない一般知識は簡潔に補ってください。出力に制御文字や ANSI エスケープを含めないでください。
+出力は次のどちらかの形式だけにしてください。前置きやコードフェンスは付けないでください。
+実現できる場合:
+NANDAKKE_COMMAND
+<1行のコマンド>
+NANDAKKE_EXPLANATION
+<足した・変えた部分と、なぜそのオプションを選んだかの解説>
+実現できない場合:
+NANDAKKE_IMPOSSIBLE
+<理由と代わりのコマンド>'
+
+nandakke_build_rewrite_prompt() {
+  emulate -L zsh
+  local mode=$1 command=$2 expanded=$3 desire=$4 p=''
+  if [[ $mode == generate ]]; then
+    p+="希望: ${desire}"$'\n'
+    p+="希望を満たす zsh のコマンドを1つ生成してください。"
+  else
+    nandakke_lex_strip_comment_lines "$command"
+    command=$reply[1]
+    p+="入力されたコマンド: ${command}"$'\n'
+    if [[ -n $expanded && $expanded != "$command" ]]; then
+      p+="alias 展開後: ${expanded}"$'\n'
+    fi
+    p+="希望: ${desire}"$'\n'
+    p+="入力されたコマンドを希望どおりに書き換えてください。"
+  fi
+  p+=$'\n'"解説には足した・変えた部分と、なぜそのオプションを選んだかを書いてください。希望があいまいなときは一番妥当な1つに決め、別の解釈を1行添えてください。"
+  if [[ $mode == rewrite ]]; then
+    p+="このコマンドでは実現できないときは NANDAKKE_IMPOSSIBLE の形式で理由と代わりのコマンドを書いてください。"
+  else
+    p+="実現できないときは NANDAKKE_IMPOSSIBLE の形式で理由と代わりのコマンドを書いてください。"
+  fi
+  p+=$'\n'"出力は NANDAKKE_COMMAND か NANDAKKE_IMPOSSIBLE で始まる指定の形式だけにし、それ以外の文章やコードフェンスを付けないでください。"
+  if [[ $mode == rewrite ]]; then
+    p+=$'\n'"man や --help の全文を標準入力で渡します。"
+  fi
+  reply=("$p")
+}

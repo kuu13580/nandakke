@@ -14,3 +14,7 @@ if (( ! ${+NANDAKKE_SUBCOMMAND_COMMANDS} )); then
     git docker podman systemctl journalctl kubectl helm cargo npm yarn pnpm gh rustup
   )
 fi
+zmodload zsh/datetime 2>/dev/null
+if (( ! ${+NANDAKKE_ENTER_SUPPRESS_SECONDS} )); then
+  typeset -g NANDAKKE_ENTER_SUPPRESS_SECONDS=0.3
+fi
