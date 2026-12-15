@@ -21,6 +21,19 @@ fi
 if (( ! ${+NANDAKKE_TIMEOUT} )); then
   typeset -gi NANDAKKE_TIMEOUT=60
 fi
+if (( ! ${+NANDAKKE_STYLE} )); then
+  typeset -g NANDAKKE_STYLE=stack
+fi
+if (( ! ${+NANDAKKE_META} )); then
+  typeset -g NANDAKKE_META=badge
+fi
+if (( ! ${+NANDAKKE_PROGRESS} )); then
+  typeset -g NANDAKKE_PROGRESS=spinner
+fi
+if (( ! ${+NANDAKKE_COLOR} )); then
+  typeset -g NANDAKKE_COLOR=auto
+fi
+zmodload zsh/zselect 2>/dev/null
 
 _nandakke_make_tempfile() {
   emulate -L zsh

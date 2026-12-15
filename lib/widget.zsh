@@ -8,10 +8,11 @@ nandakke-explain() {
   nandakke_lex_option_at_cursor "$buf" "$cursor" && option=$reply[1]
   nandakke_build_explain_prompt "$buf" "$expanded" "$option"
   local ai_prompt=$reply[1]
-  nandakke_ai_call_widget "$ai_prompt" "$material" "$NANDAKKE_SYSTEM_PROMPT"
+  nandakke_ai_call_widget "$ai_prompt" "$material" "$NANDAKKE_SYSTEM_PROMPT" explain
   [[ $NANDAKKE_AI_STATUS == ok ]] || return 0
   nandakke_mask_restore "$NANDAKKE_AI_RESULT"
-  nandakke_render_lines "$reply[1]"
+  local explanation=$reply[1]
+  nandakke_render_lines "$explanation" "$buf" "$option"
   nandakke_show_lines "${reply[@]}"
   return 0
 }
@@ -78,7 +79,7 @@ nandakke-rewrite() {
   fi
   nandakke_build_rewrite_prompt "$mode" "$command" "$expanded" "$desire"
   local ai_prompt=$reply[1]
-  nandakke_ai_call_widget "$ai_prompt" "$material" "$NANDAKKE_REWRITE_SYSTEM_PROMPT"
+  nandakke_ai_call_widget "$ai_prompt" "$material" "$NANDAKKE_REWRITE_SYSTEM_PROMPT" rewrite
   [[ $NANDAKKE_AI_STATUS == ok ]] || return 0
   if ! nandakke_parse_rewrite_output "$NANDAKKE_AI_RESULT"; then
     nandakke_report_error "${NANDAKKE_REWRITE_ERROR:-AI の応答を解釈できませんでした}"
@@ -87,7 +88,7 @@ nandakke-rewrite() {
   fi
   nandakke_mask_restore "$NANDAKKE_REWRITE_EXPLANATION"
   NANDAKKE_REWRITE_EXPLANATION=$reply[1]
-  local restored_command='' leftover=0
+  local restored_command='' leftover=0 render_kind=$NANDAKKE_REWRITE_KIND show_hint=1
   if [[ $NANDAKKE_REWRITE_KIND == command ]]; then
     nandakke_mask_restore "$NANDAKKE_REWRITE_OUTPUT_COMMAND"
     restored_command=$reply[1]
@@ -96,8 +97,14 @@ nandakke-rewrite() {
     else
       NANDAKKE_REWRITE_OUTPUT_COMMAND=$restored_command
     fi
+  else
+    show_hint=0
   fi
-  nandakke_render_lines "$NANDAKKE_REWRITE_EXPLANATION"
+  if (( leftover )); then
+    render_kind=blocked
+    show_hint=0
+  fi
+  nandakke_render_rewrite_lines "$mode" "$command" "$NANDAKKE_REWRITE_OUTPUT_COMMAND" "$NANDAKKE_REWRITE_EXPLANATION" "$render_kind" "$show_hint"
   local -a lines=("${reply[@]}")
   if (( leftover )); then
     nandakke_report_error '伏せた値の目印を元に戻せないため、書き換えませんでした'

@@ -197,8 +197,12 @@ NANDAKKE_MAN_SOURCES=('grep: man' 'head: AI だけ')
 NANDAKKE_CLAUDE_TOKENS=123
 NANDAKKE_CLAUDE_INPUT_TOKENS=100
 NANDAKKE_CLAUDE_OUTPUT_TOKENS=23
+saved_style=$NANDAKKE_STYLE
+saved_meta=$NANDAKKE_META
+NANDAKKE_STYLE=plain NANDAKKE_META=plain
 nandakke_render_lines $'\n結果\n\e[31m赤\e[0m\n'
 assert_array "render lines" $'結果\n赤' '出所: grep: man / head: AI だけ' 'トークン数: 123 (入力 100 / 出力 23)'
+NANDAKKE_STYLE=$saved_style NANDAKKE_META=$saved_meta
 NANDAKKE_MAN_SOURCES=()
 
 # 秘密のマスキング
@@ -309,11 +313,13 @@ NANDAKKE_CLAUDE_INPUT_TOKENS=8
 NANDAKKE_CLAUDE_OUTPUT_TOKENS=2
 NANDAKKE_MAN_SOURCES=()
 NANDAKKE_MASK_COUNT=2
+NANDAKKE_META=plain
 nandakke_render_lines '説明'
 if [[ ${reply[-1]} == '伏せて送った値: 2 件' ]]; then pass "render shows mask count"; else fail "render shows mask count" "${reply[*]}"; fi
 NANDAKKE_MASK_COUNT=0
 nandakke_render_lines '説明'
 if [[ ${reply[-1]} != '伏せて送った値'* ]]; then pass "render hides zero mask count"; else fail "render hides zero mask count" "${reply[*]}"; fi
+NANDAKKE_META=badge
 nandakke_mask_begin
 
 # オプションの判定
@@ -594,8 +600,10 @@ assert_eq "claude nested usage ignored" "$NANDAKKE_CLAUDE_TOKENS" '10'
 # エラーログにコマンド行を書かない
 saved_cache=$NANDAKKE_CACHE_DIR
 NANDAKKE_CACHE_DIR="$work/cache"
+NANDAKKE_STYLE=plain
 nandakke_report_error 'claude の実行に失敗しました (exit 1)'
 assert_eq "error display first line" "${reply[1]}" 'nandakke: claude の実行に失敗しました (exit 1)'
+NANDAKKE_STYLE=$saved_style
 log_content=$(cat -- "$work/cache/last-error.log")
 if [[ $log_content == *'claude の実行に失敗しました'* && $log_content != *'BUFFER'* ]]; then
   pass "error log written"
@@ -873,6 +881,187 @@ if (( t_end - t_start < 3 )); then pass "claude call timeout returns quickly"; e
 NANDAKKE_CLAUDE_BIN=$saved_bin
 NANDAKKE_TIMEOUT=$saved_timeout
 
+# 表示の形式・色・差分
+saved_style=$NANDAKKE_STYLE
+saved_meta=$NANDAKKE_META
+saved_color=$NANDAKKE_COLOR
+saved_columns=${COLUMNS:-80}
+saved_nocolor=${NO_COLOR-__UNSET__}
+saved_seconds=${NANDAKKE_CLAUDE_SECONDS:-0}
+saved_sources=("${NANDAKKE_MAN_SOURCES[@]}")
+saved_tokens=$NANDAKKE_CLAUDE_TOKENS
+saved_input_tokens=$NANDAKKE_CLAUDE_INPUT_TOKENS
+saved_output_tokens=$NANDAKKE_CLAUDE_OUTPUT_TOKENS
+saved_mask_count=${NANDAKKE_MASK_COUNT:-0}
+saved_cache_style=$NANDAKKE_CACHE_DIR
+
+NO_COLOR=1 NANDAKKE_COLOR=always COLUMNS=80
+NANDAKKE_STYLE=stack NANDAKKE_META=off
+nandakke_render_lines $'curl\tHTTP でデータを転送する\n-fsSL\t-f 失敗 / -s 進捗なし\n|\tcurl の出力を jq に渡す' 'curl -fsSL https://example.com | jq .'
+assert_array "style stack" 'curl' '    HTTP でデータを転送する' '-fsSL' '    -f 失敗 / -s 進捗なし' '|' '    curl の出力を jq に渡す'
+nandakke_render_lines $'区切りなしの行\ncurl\t説明' 'curl x'
+assert_array "style stack tabless line" '区切りなしの行' 'curl' '    説明'
+
+NANDAKKE_STYLE=table NANDAKKE_META=off COLUMNS=80
+nandakke_render_lines $'curl\t説明\n-a\tオプション' 'curl -a'
+assert_array "style table" 'curl │ 説明' '-a   │ オプション'
+COLUMNS=79
+nandakke_render_lines $'curl\t説明' 'curl'
+assert_array "style table falls back below 80" 'curl' '    説明'
+
+NANDAKKE_STYLE=plain NANDAKKE_META=off COLUMNS=80
+nandakke_render_lines $'curl\t説明\n壊れた行' 'curl'
+assert_array "style plain" $'curl: 説明\n壊れた行'
+
+NANDAKKE_STYLE=number NANDAKKE_META=off COLUMNS=80
+nandakke_render_lines $'curl\t説明1\n-fsSL\t説明2' 'curl -fsSL https://example.com'
+assert_array "style number" 'curl -fsSL https://example.com' '1    2' '1 説明1' '2 説明2'
+nandakke_render_lines $'存在しない部分\t説明' 'curl -x'
+assert_array "style number missing part falls back" '存在しない部分' '    説明'
+
+NANDAKKE_STYLE=stack NANDAKKE_META=off COLUMNS=20
+desc_full='あいうえおかきくけこさしすせそたちつてと'
+nandakke_render_lines $'x\t'"${desc_full}" 'x'
+if (( ${#reply} > 1 )) && [[ ${reply[1]} == 'x' ]]; then
+  pass "style stack fullwidth wrap"
+else
+  fail "style stack fullwidth wrap" "${(j:,:)reply}"
+fi
+wrap_ok=1
+for l in "${reply[@]}"; do
+  (( ${(m)#l} <= 20 )) || wrap_ok=0
+done
+for (( wi=2; wi<=${#reply}; wi++ )); do
+  [[ ${reply[wi]} == "    "* ]] || wrap_ok=0
+done
+if (( wrap_ok )); then pass "style stack fullwidth width limit"; else fail "style stack fullwidth width limit" "${reply[*]}"; fi
+COLUMNS=80 NANDAKKE_STYLE=table
+nandakke_render_lines $'x\tあいうえおかきくけこさしすせそたちつてとなりぬぬねのたはひふへほまみむめもやゆよ' 'x'
+wrap_ok=1
+for l in "${reply[@]}"; do
+  (( ${(m)#l} <= 80 )) || wrap_ok=0
+done
+if (( wrap_ok && ${#reply} > 1 )); then pass "style table fullwidth width limit"; else fail "style table fullwidth width limit" "${(j:,:)reply}"; fi
+
+NANDAKKE_COLOR=never
+_nandakke_format_tokens 123
+assert_eq "tokens under 10000" "$reply[1]" '123 トークン'
+_nandakke_format_tokens 9999
+assert_eq "tokens 9999" "$reply[1]" '9999 トークン'
+_nandakke_format_tokens 10000
+assert_eq "tokens 10000" "$reply[1]" '1.0万 トークン'
+_nandakke_format_tokens 132000
+assert_eq "tokens 132000" "$reply[1]" '13.2万 トークン'
+_nandakke_format_tokens 132500
+assert_eq "tokens 132500 rounds" "$reply[1]" '13.3万 トークン'
+
+NANDAKKE_STYLE=stack NO_COLOR=1 NANDAKKE_META=badge COLUMNS=80
+NANDAKKE_MAN_SOURCES=('curl: man' 'jq: man' 'deploy.sh: AI だけ')
+NANDAKKE_CLAUDE_TOKENS=132000
+NANDAKKE_CLAUDE_INPUT_TOKENS=100
+NANDAKKE_CLAUDE_OUTPUT_TOKENS=23
+NANDAKKE_CLAUDE_SECONDS=4.7
+NANDAKKE_MASK_COUNT=1
+nandakke_render_lines $'curl\tx' 'curl'
+assert_eq "meta badge" "${reply[-1]}" '[man curl jq] [AI だけ: deploy.sh] [13.2万 トークン] [4.7 秒] [伏せた値 1]'
+NANDAKKE_META=line
+nandakke_render_lines $'curl\tx' 'curl'
+assert_eq "meta line" "${reply[-1]}" '  man: curl, jq  ·  AI だけ: deploy.sh  ·  13.2万 トークン  ·  4.7 秒  ·  伏せた値 1'
+NANDAKKE_META=plain
+nandakke_render_lines $'curl\tx' 'curl'
+assert_eq "meta plain source" "${reply[-3]}" '出所: curl: man / jq: man / deploy.sh: AI だけ'
+assert_eq "meta plain tokens" "${reply[-2]}" 'トークン数: 132000 (入力 100 / 出力 23)'
+assert_eq "meta plain mask" "${reply[-1]}" '伏せて送った値: 1 件'
+NANDAKKE_META=off
+nandakke_render_lines $'curl\tx' 'curl'
+assert_eq "meta off count" "${#reply}" '2'
+NANDAKKE_META=badge NANDAKKE_MASK_COUNT=0
+nandakke_render_lines $'curl\tx' 'curl'
+if [[ ${reply[-1]} == *'伏せた値'* ]]; then fail "meta badge hides zero mask" "${reply[-1]}"; else pass "meta badge hides zero mask"; fi
+NANDAKKE_MASK_COUNT=1 NANDAKKE_VERBOSE=1
+nandakke_render_lines $'curl\tx' 'curl'
+if [[ ${reply[-1]} == *'(入力 100 / 出力 23)'* ]]; then pass "meta verbose breakdown"; else fail "meta verbose breakdown" "${reply[-1]}"; fi
+unset NANDAKKE_VERBOSE
+
+NANDAKKE_STYLE=stack NANDAKKE_META=off
+unset NO_COLOR
+NANDAKKE_COLOR=always
+nandakke_render_lines $'curl\tx' 'curl'
+if [[ ${reply[1]} == *$'\e['* ]]; then pass "color always"; else fail "color always" "${reply[*]}"; fi
+NANDAKKE_COLOR=never
+nandakke_render_lines $'curl\tx' 'curl'
+if [[ ${reply[1]} != *$'\e['* && ${reply[2]} != *$'\e['* ]]; then pass "color never"; else fail "color never" "${reply[*]}"; fi
+NANDAKKE_COLOR=always NO_COLOR=1
+nandakke_render_lines $'curl\tx' 'curl'
+if [[ ${reply[1]} != *$'\e['* && ${reply[2]} != *$'\e['* ]]; then pass "NO_COLOR wins over always"; else fail "NO_COLOR wins over always" "${reply[*]}"; fi
+NO_COLOR='' NANDAKKE_COLOR=always
+nandakke_render_lines $'curl\tx' 'curl'
+if [[ ${reply[1]} == *$'\e['* ]]; then pass "empty NO_COLOR allows color"; else fail "empty NO_COLOR allows color" "${reply[*]}"; fi
+NO_COLOR='' NANDAKKE_COLOR=auto
+auto_out=$(nandakke_render_lines $'curl\tx' 'curl'; print -r -- "${reply[1]}${reply[2]}")
+if [[ $auto_out != *$'\e['* ]]; then pass "color auto no tty"; else fail "color auto no tty" "$auto_out"; fi
+
+NANDAKKE_STYLE=stack NANDAKKE_META=off NO_COLOR='' NANDAKKE_COLOR=always
+_nandakke_mask_values=(hunter2)
+_nandakke_mask_markers=('<伏せ1:パスワード>')
+NANDAKKE_MASK_COUNT=1
+nandakke_render_lines $'mysql\thunter2 を使う' 'mysql hunter2'
+if [[ ${reply[2]} == *$'\e[4mhunter2'* ]]; then pass "restored value underlined"; else fail "restored value underlined" "${reply[2]}"; fi
+NO_COLOR=1 NANDAKKE_COLOR=always
+nandakke_render_lines $'mysql\thunter2 を使う' 'mysql hunter2'
+if [[ ${reply[2]} != *$'\e['* ]]; then pass "restored value no underline without color"; else fail "restored value no underline without color" "${reply[2]}"; fi
+
+NANDAKKE_STYLE=stack NANDAKKE_META=off NO_COLOR=1 NANDAKKE_CACHE_DIR="$work/cache-style"
+nandakke_report_error '失敗しました'
+assert_eq "error style cause" "${reply[1]}" '✗ 失敗しました'
+assert_eq "error style log" "${reply[2]}" "  ログ $work/cache-style/last-error.log"
+nandakke_report_error 'claude の応答がタイムアウトしました (1 秒)'
+if [[ ${reply[2]} == *'  ·  待ち時間は NANDAKKE_TIMEOUT で変えられます' ]]; then pass "error timeout hint"; else fail "error timeout hint" "${reply[2]}"; fi
+NO_COLOR='' NANDAKKE_COLOR=always
+nandakke_report_error '失敗しました'
+if [[ ${reply[1]} == *$'\e[31m✗'* && ${reply[2]} == *$'\e[90m'* ]]; then pass "error colors"; else fail "error colors" "${reply[*]}"; fi
+
+NANDAKKE_STYLE=stack NANDAKKE_META=off NO_COLOR=1 NANDAKKE_COLOR=always COLUMNS=80
+nandakke_render_rewrite_lines rewrite 'grep -rn foo .' 'grep -n foo **/*.ts' '説明です。' command 1
+assert_eq "rewrite diff plain text" "${reply[1]}" '書き換え  grep -rn -n foo . **/*.ts'
+assert_eq "rewrite explanation indented" "${reply[2]}" '    説明です。'
+assert_eq "rewrite hint" "${reply[3]}" 'Enter で実行 / Ctrl+_ で戻す'
+NO_COLOR='' NANDAKKE_COLOR=always
+nandakke_render_rewrite_lines rewrite 'grep -rn foo .' 'grep -n foo **/*.ts' '説明です。' command 1
+if [[ ${reply[1]} == *$'\e[9m\e[31m-rn\e[0m'* && ${reply[1]} == *$'\e[32m-n\e[0m'* && ${reply[1]} == *$'\e[9m\e[31m.\e[0m'* && ${reply[1]} == *$'\e[32m**/*.ts\e[0m'* ]]; then
+  pass "rewrite diff colors"
+else
+  fail "rewrite diff colors" "${reply[1]}"
+fi
+nandakke_render_rewrite_lines generate '' 'ls -la' '説明' command 1
+assert_eq "rewrite generate header" "${reply[1]}" '生成  ls -la'
+NANDAKKE_STYLE=plain NANDAKKE_META=plain NANDAKKE_COLOR=always NO_COLOR=''
+nandakke_render_rewrite_lines rewrite 'grep -rn foo .' 'grep -n foo **/*.ts' '説明' command 1
+if [[ ${reply[1]} == '説明' ]] && [[ ${reply[*]} != *'書き換え  grep'* && ${reply[*]} != *'Enter で実行'* ]]; then
+  pass "rewrite plain keeps old display"
+else
+  fail "rewrite plain keeps old display" "${(j:,:)reply}"
+fi
+
+NANDAKKE_STYLE=stack NANDAKKE_META=off NO_COLOR='' NANDAKKE_COLOR=always
+nandakke_render_lines $'-r: 再帰的に検索します。\n二行目' 'grep -r' '-r'
+if [[ ${reply[1]} == *$'\e[33m-r'* && ${reply[2]} == '二行目' ]]; then pass "option explanation colors first line"; else fail "option explanation colors first line" "${(j:,:)reply}"; fi
+
+NANDAKKE_STYLE=$saved_style
+NANDAKKE_META=$saved_meta
+NANDAKKE_COLOR=$saved_color
+COLUMNS=$saved_columns
+if [[ $saved_nocolor == __UNSET__ ]]; then unset NO_COLOR; else NO_COLOR=$saved_nocolor; fi
+NANDAKKE_CLAUDE_SECONDS=$saved_seconds
+NANDAKKE_MAN_SOURCES=("${saved_sources[@]}")
+NANDAKKE_CLAUDE_TOKENS=$saved_tokens
+NANDAKKE_CLAUDE_INPUT_TOKENS=$saved_input_tokens
+NANDAKKE_CLAUDE_OUTPUT_TOKENS=$saved_output_tokens
+NANDAKKE_MASK_COUNT=$saved_mask_count
+NANDAKKE_CACHE_DIR=$saved_cache_style
+_nandakke_mask_values=()
+_nandakke_mask_markers=()
+
 # README の interactivecomments
 readme=$(<"$root/README.md")
 if [[ $readme == *interactivecomments* && $readme == *'設定を変えない'* ]]; then
@@ -926,6 +1115,19 @@ case "\$*" in
   *'希望: 遅い'*)
     sleep 5 </dev/null >/dev/null 2>&1
     result='NANDAKKE_COMMAND\nls -la\nNANDAKKE_EXPLANATION\n遅い応答です。'
+    ;;
+  *'希望: 長い待ち'*)
+    echo \$\$ > "$work/long_claude_pid"
+    sleep 5
+    result='NANDAKKE_COMMAND\ngrep -r foo\nNANDAKKE_EXPLANATION\n長い待ちです。'
+    ;;
+  *'希望: 待ち'*)
+    sleep 0.5
+    result='NANDAKKE_COMMAND\nls -la\nNANDAKKE_EXPLANATION\n待ちました。'
+    ;;
+  *'待ち解説'*)
+    sleep 0.5
+    result='curl\t待ち解説です。'
     ;;
   *キャンセル*)
     sleep 5
@@ -1014,7 +1216,7 @@ if zpty -b "$pty_name" "$pty_cmd"; then
 
   pty_drain "$pty_name"
   pty_write "$pty_name" 'grep foo # -r も'$'\r\r'
-  if pty_read_until "$pty_name" 'grep -r foo' 5 && [[ $pty_out == *'-r を足しました。'* && $pty_out == *'トークン数: 15'* ]]; then
+  if pty_read_until "$pty_name" 'grep -r foo' 5 && [[ $pty_out == *'-r を足しました。'* && $pty_out == *'15 トークン'* ]]; then
     pass "pty rewrite replaces input and shows explanation"
   else
     fail "pty rewrite replaces input and shows explanation" "$pty_out"
@@ -1263,7 +1465,7 @@ if zpty -b "$pty_name" "$pty_cmd"; then
   pty_drain "$pty_name"
   rm -f -- "$work/claude_pty_args" "$work/claude_stdin" "$work/cache/last-error.log"
   pty_write "$pty_name" 'mysql -u root -phunter2 # 接続先も'$'\r'
-  if pty_read_until "$pty_name" '伏せて送った値: 1 件' 5 && [[ $pty_out == *'パスワード hunter2'* && $pty_out == *'mysql -u root -phunter2 db'* ]]; then
+  if pty_read_until "$pty_name" '伏せた値 1' 5 && [[ $pty_out == *'パスワード hunter2'* && $pty_out == *'mysql -u root -phunter2 db'* ]]; then
     pass "pty rewrite restores command and explanation"
   else
     fail "pty rewrite restores command and explanation" "$pty_out"
@@ -1284,7 +1486,7 @@ if zpty -b "$pty_name" "$pty_cmd"; then
   pty_write "$pty_name" 'mysql -u root -phunter2'
   sleep 0.1
   pty_write "$pty_name" $'\x1be'
-  if pty_read_until "$pty_name" '伏せて送った値: 1 件' 5 && [[ $pty_out == *'パスワード hunter2'* ]]; then
+  if pty_read_until "$pty_name" '伏せた値 1' 5 && [[ $pty_out == *'パスワード hunter2'* ]]; then
     pass "pty explain restores explanation"
   else
     fail "pty explain restores explanation" "$pty_out"
@@ -1527,6 +1729,100 @@ if zpty -b "$pty_name2" "$pty_cmd2"; then
   sleep 0.1
   pty_drain "$pty_name2"
 
+  # 待ち中のスピナー (書き換え) と結果表示時の消去
+  pty_write "$pty_name2" $'\x15'
+  sleep 0.1
+  pty_drain "$pty_name2"
+  pty_write "$pty_name2" '_nandakke_rewrite_guard_until=0'$'\n'
+  pty_read_until "$pty_name2" 'N2> ' 3 >/dev/null 2>&1 || true
+  pty_drain "$pty_name2"
+  pty_write "$pty_name2" $'# 待ち\r'
+  if pty_read_until "$pty_name2" '書き換え中' 2; then
+    pass "pty spinner shows while rewriting"
+  else
+    fail "pty spinner shows while rewriting" "$pty_out"
+  fi
+  if pty_read_until "$pty_name2" '待ちました。' 3; then
+    sleep 0.1
+    pty_drain "$pty_name2"
+    pty_write "$pty_name2" $'\x0c'
+    pty_read_until "$pty_name2" 'N2> ' 3 >/dev/null 2>&1 || true
+    if [[ $pty_out == *'書き換え中'* ]]; then
+      fail "pty spinner cleared after result" "$pty_out"
+    else
+      pass "pty spinner cleared after result"
+    fi
+  else
+    fail "pty spinner rewrite result" "$pty_out"
+  fi
+
+  # 待ち中のスピナー (解説) と消去
+  pty_write "$pty_name2" $'\x15'
+  sleep 0.1
+  pty_drain "$pty_name2"
+  pty_write "$pty_name2" '待ち解説'
+  sleep 0.1
+  pty_write "$pty_name2" $'\x1be'
+  if pty_read_until "$pty_name2" '解説を作成中' 2; then
+    pass "pty spinner shows while explaining"
+  else
+    fail "pty spinner shows while explaining" "$pty_out"
+  fi
+  if pty_read_until "$pty_name2" '待ち解説です。' 3; then
+    sleep 0.1
+    pty_drain "$pty_name2"
+    pty_write "$pty_name2" $'\x0c'
+    pty_read_until "$pty_name2" 'N2> ' 3 >/dev/null 2>&1 || true
+    if [[ $pty_out == *'解説を作成中'* ]]; then
+      fail "pty spinner explain cleared after result" "$pty_out"
+    else
+      pass "pty spinner explain cleared after result"
+    fi
+  else
+    fail "pty spinner explain result" "$pty_out"
+  fi
+  pty_write "$pty_name2" $'\x15'
+  sleep 0.1
+  pty_drain "$pty_name2"
+
+  # Ctrl+C で 0.5 秒以内に中止し、裏の claude を残さない
+  rm -f -- "$work/long_claude_pid"
+  pty_write "$pty_name2" '_nandakke_rewrite_guard_until=0'$'\n'
+  pty_read_until "$pty_name2" 'N2> ' 3 >/dev/null 2>&1 || true
+  pty_drain "$pty_name2"
+  pty_write "$pty_name2" $'# 長い待ち\r'
+  cancel_wait_start=$EPOCHREALTIME
+  while [[ ! -f "$work/long_claude_pid" ]] && (( EPOCHREALTIME - cancel_wait_start < 3 )); do
+    sleep 0.02
+  done
+  cancel_child=''
+  if [[ -f "$work/long_claude_pid" ]]; then
+    cancel_child=$(<"$work/long_claude_pid")
+  fi
+  sleep 0.2
+  pty_drain "$pty_name2"
+  cancel_t0=$EPOCHREALTIME
+  pty_write "$pty_name2" $'\x03'
+  if pty_read_until "$pty_name2" '中止しました' 1; then
+    cancel_dt=$(( EPOCHREALTIME - cancel_t0 ))
+    if (( cancel_dt < 0.5 )); then
+      pass "pty ctrl-c cancels within 0.5 seconds"
+    else
+      fail "pty ctrl-c cancels within 0.5 seconds" "elapsed=$cancel_dt"
+    fi
+  else
+    fail "pty ctrl-c cancels within 0.5 seconds" "$pty_out"
+  fi
+  sleep 0.1
+  if [[ -n $cancel_child ]] && kill -0 "$cancel_child" 2>/dev/null; then
+    fail "pty ctrl-c leaves no claude process" "pid $cancel_child alive"
+  else
+    pass "pty ctrl-c leaves no claude process"
+  fi
+  pty_write "$pty_name2" $'\x15'
+  sleep 0.1
+  pty_drain "$pty_name2"
+
   # claude が exit 1 で stdout にエラー JSON
   pty_write "$pty_name2" '_nandakke_rewrite_guard_until=0'$'\n'
   pty_read_until "$pty_name2" 'N2> ' 3 >/dev/null 2>&1 || true
@@ -1545,7 +1841,7 @@ if zpty -b "$pty_name2" "$pty_cmd2"; then
   pty_read_until "$pty_name2" 'N2> ' 3 >/dev/null 2>&1 || true
   pty_drain "$pty_name2"
   pty_write "$pty_name2" $'# 遅い\r'
-  if pty_read_until "$pty_name2" 'タイムアウト' 4; then
+  if pty_read_until "$pty_name2" '待ち時間は NANDAKKE_TIMEOUT で変えられます' 4 && [[ $pty_out == *'タイムアウト'* ]]; then
     pass "pty claude timeout shows cause"
   else
     fail "pty claude timeout shows cause" "$pty_out"

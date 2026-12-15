@@ -1,6 +1,7 @@
 nandakke_strip_control_chars() {
   emulate -L zsh
   local s=$1 out='' ch c i=1 len=${#1}
+  local keep_tabs=${2:-0}
   while (( i <= len )); do
     ch=${s[i]}
     if [[ $ch == $'\e' ]]; then
@@ -17,7 +18,13 @@ nandakke_strip_control_chars() {
     fi
     case $ch in
       $'\n') out+=$'\n' ;;
-      $'\t') out+=' ' ;;
+      $'\t')
+        if (( keep_tabs )); then
+          out+=$'\t'
+        else
+          out+=' '
+        fi
+        ;;
       [[:cntrl:]]) ;;
       *) out+=$ch ;;
     esac

@@ -68,6 +68,11 @@ Enter に別の widget が割り当てられている場合は、`#` の対象�
 | `NANDAKKE_SUBCOMMAND_COMMANDS` | `git docker podman systemctl journalctl kubectl helm cargo npm yarn pnpm gh rustup` | `cmd-sub` の man を先に探すコマンド |
 | `NANDAKKE_ENTER_SUPPRESS_SECONDS` | `0.3` | 書き換え直後の Enter を捨てる秒数 |
 | `NANDAKKE_TIMEOUT` | `60` | claude の応答を待つ秒数 |
+| `NANDAKKE_STYLE` | `stack` | 解説の形: `stack` / `table` / `number` / `plain` |
+| `NANDAKKE_META` | `badge` | 出所・トークン数・秒数・伏せた数の形: `badge` / `line` / `plain` / `off` |
+| `NANDAKKE_PROGRESS` | `spinner` | 待ち中の表示: `spinner` / `off` |
+| `NANDAKKE_COLOR` | `auto` | 色: `auto` / `always` / `never`。`NO_COLOR` が空でなければ色なし |
+| `NANDAKKE_VERBOSE` | `0` | `1` でトークン数の入力・出力の内訳も出す |
 | `NANDAKKE_NO_DEFAULT_KEYS` | `0` | `1` で既定のキー割り当てをしない |
 
 ## 秘密のマスキング
@@ -96,7 +101,7 @@ AI に送る前に、入力されたコマンド・alias 展開後・希望の�
 
 書き換え後のコマンドに知らない目印や壊れた目印が残ったときは、書き換えずに理由を表示します。希望で不要になった目印がコマンドから消えるのは問題ありません。
 
-解説の下には `伏せて送った値: n 件` を表示します (0 件のときは表示しません)。エラーログにはコマンドや元の値は書きません。失敗したときは原因とログの場所 (`~/.cache/nandakke/last-error.log`) を表示します。
+解説の下には伏せた値の件数を表示します (`NANDAKKE_META=plain` では `伏せて送った値: n 件`。0 件のときは表示しません)。エラーログにはコマンドや元の値は書きません。失敗したときは原因とログの場所 (`~/.cache/nandakke/last-error.log`) を表示します。
 
 ## トークン量と待ち時間の目安
 

@@ -37,6 +37,7 @@ nandakke_claude_call() {
 typeset -g NANDAKKE_CLAUDE_RESULT
 typeset -g NANDAKKE_CLAUDE_ERROR
 typeset -gi NANDAKKE_CLAUDE_TOKENS NANDAKKE_CLAUDE_INPUT_TOKENS NANDAKKE_CLAUDE_OUTPUT_TOKENS
+typeset -g NANDAKKE_CLAUDE_SECONDS=0
 
 nandakke_claude_parse_json() {
   emulate -L zsh
