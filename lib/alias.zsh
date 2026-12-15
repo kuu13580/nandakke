@@ -1,11 +1,13 @@
 typeset -ga _nandakke_alias_out
-typeset -gi _nandakke_alias_at_cmd _nandakke_alias_skip_next
+typeset -gi _nandakke_alias_at_cmd _nandakke_alias_skip_next _nandakke_alias_prefix_args
 typeset -gA _nandakke_alias_stack
 
 _nandakke_alias_walk() {
   local tok unq val
   local -a exp
-  for tok in "$@"; do
+  while (( $# )); do
+    tok=$1
+    shift
     if (( _nandakke_alias_skip_next )); then
       _nandakke_alias_out+=("$tok")
       _nandakke_alias_skip_next=0
@@ -14,12 +16,14 @@ _nandakke_alias_walk() {
     if nandakke_lex_is_comment_token "$tok"; then
       _nandakke_alias_out+=("$tok")
       _nandakke_alias_at_cmd=0
+      _nandakke_alias_prefix_args=0
       continue
     fi
     if _nandakke_lex_is_separator "$tok"; then
       _nandakke_alias_out+=("$tok")
       _nandakke_alias_at_cmd=1
       _nandakke_alias_skip_next=0
+      _nandakke_alias_prefix_args=0
       continue
     fi
     if _nandakke_lex_is_redirect "$tok"; then
@@ -37,11 +41,27 @@ _nandakke_alias_walk() {
       continue
     fi
     if (( _nandakke_alias_at_cmd )); then
+      if (( _nandakke_alias_prefix_args > 0 )); then
+        _nandakke_alias_out+=("$tok")
+        (( _nandakke_alias_prefix_args-- ))
+        continue
+      fi
       if [[ $unq == "$tok" ]] && _nandakke_lex_is_assignment "$unq"; then
         _nandakke_alias_out+=("$tok")
         continue
       fi
-      if [[ $tok == '!' || $tok == 'time' ]]; then
+      if _nandakke_lex_is_header_keyword "$unq"; then
+        _nandakke_alias_out+=("$tok")
+        _nandakke_alias_at_cmd=0
+        continue
+      fi
+      if _nandakke_lex_is_reserved_word "$unq"; then
+        _nandakke_alias_out+=("$tok")
+        continue
+      fi
+      if _nandakke_lex_is_wrapper "$unq"; then
+        _nandakke_lex_wrapper_args "$unq" "$@"
+        _nandakke_alias_prefix_args=$reply[1]
         _nandakke_alias_out+=("$tok")
         continue
       fi
@@ -66,6 +86,7 @@ nandakke_alias_expand_tokens() {
   _nandakke_alias_out=()
   _nandakke_alias_at_cmd=1
   _nandakke_alias_skip_next=0
+  _nandakke_alias_prefix_args=0
   _nandakke_alias_stack=()
   _nandakke_alias_walk "$@"
   reply=("${_nandakke_alias_out[@]}")

@@ -61,7 +61,11 @@ nandakke-rewrite() {
   if nandakke_rewrite_enter_suppressed "$reply[1]"; then
     return 0
   fi
-  if ! nandakke_rewrite_analyze "$BUFFER"; then
+  if [[ ${CONTEXT:-start} != start || -n ${PREBUFFER:-} ]]; then
+    zle ${NANDAKKE_ENTER_FALLBACK:-accept-line}
+    return 0
+  fi
+  if ! nandakke_rewrite_analyze "$BUFFER" || nandakke_rewrite_history_match "$BUFFER"; then
     zle ${NANDAKKE_ENTER_FALLBACK:-accept-line}
     return 0
   fi

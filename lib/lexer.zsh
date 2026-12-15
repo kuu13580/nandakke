@@ -34,6 +34,141 @@ _nandakke_lex_is_assignment() {
   [[ $1 =~ '^[A-Za-z_][A-Za-z0-9_]*=' ]]
 }
 
+_nandakke_lex_is_reserved_word() {
+  case $1 in
+    '!'|'{'|'}'|do|done|then|elif|else|fi|if|while|until|for|select|case|esac|in) return 0 ;;
+  esac
+  return 1
+}
+
+_nandakke_lex_is_header_keyword() {
+  case $1 in
+    for|select|case) return 0 ;;
+  esac
+  return 1
+}
+
+_nandakke_lex_is_wrapper() {
+  case $1 in
+    sudo|doas|env|nohup|time|nice|command|exec|xargs|timeout) return 0 ;;
+  esac
+  return 1
+}
+
+# ラッパーに続く、中のコマンドより前の引数 (オプションとその値) の数を返す
+_nandakke_lex_wrapper_args() {
+  emulate -L zsh
+  local w=$1
+  shift
+  local -a t=("$@")
+  local -i n=${#t} i=1
+  local unq
+  case $w in
+    sudo|doas)
+      while (( i <= n )); do
+        unq=${(Q)t[i]}
+        if [[ $unq == '--' ]]; then
+          (( i++ ))
+          break
+        fi
+        [[ $unq == -* ]] || break
+        case $unq in
+          -u|-g|-C|-D|-h|-p|-r|-t|-T|-U|-c|-e|-i|-s|-V|-R|-E) (( i += 2 )) ;;
+          *) (( i++ )) ;;
+        esac
+      done
+      ;;
+    env)
+      while (( i <= n )); do
+        unq=${(Q)t[i]}
+        if [[ $unq == '--' ]]; then
+          (( i++ ))
+          break
+        fi
+        if [[ $unq == *=* && $unq =~ '^[A-Za-z_][A-Za-z0-9_]*=' ]]; then
+          (( i++ ))
+          continue
+        fi
+        [[ $unq == -* ]] || break
+        case $unq in
+          -u|-C|-S|--unset|--chdir|--split-string) (( i += 2 )) ;;
+          *) (( i++ )) ;;
+        esac
+      done
+      ;;
+    nice)
+      while (( i <= n )); do
+        unq=${(Q)t[i]}
+        if [[ $unq == '--' ]]; then
+          (( i++ ))
+          break
+        fi
+        [[ $unq == -* ]] || break
+        case $unq in
+          -n|--adjustment) (( i += 2 )) ;;
+          *) (( i++ )) ;;
+        esac
+      done
+      ;;
+    timeout)
+      while (( i <= n )); do
+        unq=${(Q)t[i]}
+        if [[ $unq == '--' ]]; then
+          (( i++ ))
+          break
+        fi
+        [[ $unq == -* ]] || break
+        case $unq in
+          -s|--signal|-k|--kill-after) (( i += 2 )) ;;
+          *) (( i++ )) ;;
+        esac
+      done
+      (( i <= n )) && (( i++ ))
+      ;;
+    xargs)
+      while (( i <= n )); do
+        unq=${(Q)t[i]}
+        if [[ $unq == '--' ]]; then
+          (( i++ ))
+          break
+        fi
+        [[ $unq == -* ]] || break
+        case $unq in
+          -I|-L|-n|-P|-s|-d|-E|-a|-R|-J|-S|-U) (( i += 2 )) ;;
+          *) (( i++ )) ;;
+        esac
+      done
+      ;;
+    exec)
+      while (( i <= n )); do
+        unq=${(Q)t[i]}
+        if [[ $unq == '--' ]]; then
+          (( i++ ))
+          break
+        fi
+        [[ $unq == -* ]] || break
+        case $unq in
+          -a) (( i += 2 )) ;;
+          *) (( i++ )) ;;
+        esac
+      done
+      ;;
+    command|time|nohup)
+      while (( i <= n )); do
+        unq=${(Q)t[i]}
+        if [[ $unq == '--' ]]; then
+          (( i++ ))
+          break
+        fi
+        [[ $unq == -* ]] || break
+        (( i++ ))
+      done
+      ;;
+  esac
+  (( i > n + 1 )) && i=$(( n + 1 ))
+  reply=($(( i - 1 )))
+}
+
 _nandakke_lex_extract_record() {
   emulate -L zsh
   local -a raw=("$@")
@@ -45,7 +180,19 @@ _nandakke_lex_extract_record() {
       (( i++ ))
       continue
     fi
-    if [[ $unq == '!' || $unq == 'time' ]]; then
+    if _nandakke_lex_is_wrapper "$unq"; then
+      if (( i < n )); then
+        _nandakke_lex_wrapper_args "$unq" "${(@)raw[$((i+1)),$n]}"
+        i=$(( i + 1 + reply[1] ))
+      else
+        (( i++ ))
+      fi
+      continue
+    fi
+    if _nandakke_lex_is_reserved_word "$unq"; then
+      if _nandakke_lex_is_header_keyword "$unq"; then
+        return 1
+      fi
       (( i++ ))
       continue
     fi
@@ -173,13 +320,11 @@ _nandakke_lex_token_span() {
     fi
     end_idx=$idx
   else
-    _nandakke_lex_find_literal "$rest" "$tok"
-    idx=$reply[1]
-    if (( idx > 0 )); then
-      end_idx=$(( idx + ${#tok} - 1 ))
-    elif _nandakke_lex_find_continued "$rest" "$tok"; then
+    if _nandakke_lex_find_continued "$rest" "$tok"; then
       idx=$reply[1]
       end_idx=$reply[2]
+    else
+      idx=0
     fi
   fi
   if (( idx == 0 )); then
@@ -195,7 +340,7 @@ nandakke_lex_command_at_cursor() {
   emulate -L zsh
   local buf=$1 cursor=$2 cpos
   (( cursor >= 0 )) || return 1
-  local -a tokens ends
+  local -a tokens ends starts
   tokens=(${(Z+c+)buf})
   (( ${#tokens} )) || return 1
   local pos=1 i n tok
@@ -203,17 +348,19 @@ nandakke_lex_command_at_cursor() {
   for (( i=1; i<=${#tokens}; i++ )); do
     _nandakke_lex_token_span "$buf" "$pos" "${tokens[i]}"
     span=("${reply[@]}")
+    starts+=("${span[1]}")
     ends+=("${span[2]}")
     pos=${span[3]}
   done
   n=${#tokens}
-  local -a seg_first seg_last seg_end
+  local -a seg_first seg_last seg_start seg_end
   local in_seg=0 first=0 last=0
   for (( i=1; i<=n; i++ )); do
     if _nandakke_lex_is_separator "${tokens[i]}"; then
       if (( in_seg )); then
         seg_first+=($first)
         seg_last+=($last)
+        seg_start+=("${starts[first]}")
         seg_end+=("${ends[last]}")
         in_seg=0
       fi
@@ -228,18 +375,45 @@ nandakke_lex_command_at_cursor() {
   if (( in_seg )); then
     seg_first+=($first)
     seg_last+=($last)
+    seg_start+=("${starts[first]}")
     seg_end+=("${ends[last]}")
   fi
   (( ${#seg_first} )) || return 1
   cpos=$(( cursor + 1 ))
-  local chosen=0 s
-  for (( s=1; s<=${#seg_first}; s++ )); do
-    if (( cpos <= seg_end[s] )); then
-      chosen=$s
-      break
-    fi
+  local p=$cursor ch left_is_sep=0 chosen=0 s
+  while (( p >= 1 )); do
+    ch=${buf[p]}
+    [[ $ch == ' ' || $ch == $'\t' ]] || break
+    (( p-- ))
   done
-  (( chosen )) || chosen=${#seg_first}
+  if (( p >= 1 )); then
+    ch=${buf[p]}
+    if [[ $ch == $'\n' ]]; then
+      if (( p == 1 )) || [[ ${buf[$((p-1))]} != '\' ]]; then
+        left_is_sep=1
+      fi
+    elif _nandakke_lex_is_separator "$ch"; then
+      left_is_sep=1
+    fi
+  fi
+  if (( left_is_sep )); then
+    for (( s=1; s<=${#seg_first}; s++ )); do
+      if (( seg_start[s] > cursor )); then
+        chosen=$s
+        break
+      fi
+    done
+    (( chosen )) || chosen=${#seg_first}
+  else
+    for (( s=1; s<=${#seg_first}; s++ )); do
+      if (( seg_start[s] <= cursor )); then
+        chosen=$s
+      else
+        break
+      fi
+    done
+    (( chosen )) || chosen=1
+  fi
   local -a seg_tokens expanded records
   seg_tokens=("${(@)tokens[${seg_first[chosen]},${seg_last[chosen]}]}")
   nandakke_alias_expand_tokens "${seg_tokens[@]}"

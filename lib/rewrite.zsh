@@ -140,3 +140,11 @@ nandakke_rewrite_set_guard() {
   _nandakke_now_seconds
   _nandakke_rewrite_guard_until=$(( $reply[1] + NANDAKKE_ENTER_SUPPRESS_SECONDS ))
 }
+
+nandakke_rewrite_history_match() {
+  emulate -L zsh
+  local line=$1
+  [[ -n ${line//[[:space:]]/} ]] || return 1
+  (( ${+history} )) || return 1
+  [[ -n ${history[(Re)$line]} ]]
+}

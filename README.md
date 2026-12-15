@@ -16,7 +16,7 @@
 - `# ls を詳しく` のように希望だけのときは、コマンドを生成する。
 - 書き換えたコマンドは実行しない。実行するにはもう一度 Enter を押す。
 - Ctrl+_ で書き換える前に戻せる。Ctrl+C で AI を待つのをやめられる。
-- 手で打ったコメントを付けたまま実行したいときは Ctrl+J を使う。貼り付けたコメントは通常の Enter で実行される。
+- 手で打ったコメントを付けたまま実行したいときは Ctrl+J を使う。`cmd # メモ` をコメント付きで実行できるのは `setopt interactivecomments` のときだけで、nandakke 自身はこの設定を変えない。貼り付けたコメントは通常の Enter で実行される。
 
 ## 必要なもの
 
@@ -66,6 +66,7 @@ Enter に別の widget が割り当てられている場合は、`#` の対象�
 | `NANDAKKE_PACKAGED_DIRS` | `/bin /usr/bin /sbin /usr/sbin` | `--help` を実行してよいコマンドのディレクトリ |
 | `NANDAKKE_SUBCOMMAND_COMMANDS` | `git docker podman systemctl journalctl kubectl helm cargo npm yarn pnpm gh rustup` | `cmd-sub` の man を先に探すコマンド |
 | `NANDAKKE_ENTER_SUPPRESS_SECONDS` | `0.3` | 書き換え直後の Enter を捨てる秒数 |
+| `NANDAKKE_TIMEOUT` | `60` | claude の応答を待つ秒数 |
 | `NANDAKKE_NO_DEFAULT_KEYS` | `0` | `1` で既定のキー割り当てをしない |
 
 ## 秘密のマスキング

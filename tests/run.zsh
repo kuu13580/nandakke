@@ -47,7 +47,9 @@ assert_array() {
 }
 
 work=$(mktemp -d "${TMPDIR:-/tmp}/nandakke-test.XXXXXX")
-trap 'zmodload zsh/zpty 2>/dev/null; zpty -d 2>/dev/null; rm -rf -- "$work"' EXIT
+zmodload zsh/system 2>/dev/null
+_nandakke_test_pid=${sysparams[pid]:-0}
+trap 'zmodload zsh/zpty 2>/dev/null; zmodload zsh/system 2>/dev/null; if [[ ${sysparams[pid]:-0} == ${_nandakke_test_pid:-0} ]]; then zpty -d 2>/dev/null; rm -rf -- "$work"; fi' EXIT
 
 # 字句解析
 nandakke_lex_tokens 'echo "a # b" | grep foo\ bar # comment'
@@ -597,6 +599,295 @@ else
 fi
 NANDAKKE_CACHE_DIR=$saved_cache
 
+# vi コマンドモードの Enter
+key=$(zsh -f -c "zmodload zsh/zle; source ${(q)root}/nandakke.zsh; bindkey -M vicmd '^M'")
+assert_eq "default enter binding vicmd" "$key" '"^M" nandakke-rewrite'
+key=$(NANDAKKE_NO_DEFAULT_KEYS=1 zsh -f -c "zmodload zsh/zle; source ${(q)root}/nandakke.zsh; bindkey -M vicmd '^M'")
+if [[ $key == *nandakke-rewrite* ]]; then
+  fail "no default keys leaves vicmd enter" "$key"
+else
+  pass "no default keys leaves vicmd enter"
+fi
+
+# man のパス・名前の扱い
+mkdir -p "$work/pkg" "$work/notpkg"
+cat > "$work/pkg/cmd" <<SH
+#!/bin/sh
+echo ran >> "$work/cmd_marker"
+SH
+cat > "$work/notpkg/script" <<SH
+#!/bin/sh
+echo ran >> "$work/script2_marker"
+SH
+chmod +x "$work/pkg/cmd" "$work/notpkg/script"
+printf 'GREP PAGE\n' > "$work/man_page_grep"
+: > "$man_calls"
+nandakke_man_resolve /usr/bin/grep ''
+assert_array "man packaged absolute path uses basename" 'man' 'grep' 'GREP PAGE'
+assert_eq "man packaged abs path call" "$(cat -- "$man_calls")" 'grep'
+: > "$man_calls"
+nandakke_man_resolve /home/u/bin/x ''
+assert_array "man non-packaged absolute path AI only" 'AI だけ' '' ''
+nandakke_man_resolve ./deploy.sh ''
+assert_array "man relative path AI only" 'AI だけ' '' ''
+if [[ ! -s $man_calls ]]; then pass "man path not passed to man"; else fail "man path not passed to man" "$(cat -- "$man_calls")"; fi
+nandakke_man_resolve --version ''
+assert_array "man dash name AI only" 'AI だけ' '' ''
+if [[ ! -s $man_calls ]]; then pass "man dash name not passed to man"; else fail "man dash name not passed to man" "$(cat -- "$man_calls")"; fi
+saved_packaged=("${NANDAKKE_PACKAGED_DIRS[@]}")
+saved_path=$PATH
+NANDAKKE_PACKAGED_DIRS=("$work/pkg")
+PATH="$work/pkg:$work/notpkg:$PATH"
+rm -f -- "$work/script2_marker" "$work/cmd_marker"
+nandakke_man_resolve "$work/notpkg/script" ''
+assert_array "man absolute non-packaged path AI only" 'AI だけ' '' ''
+if [[ ! -f "$work/script2_marker" && ! -s $man_calls ]]; then pass "man non-packaged path neither man nor help"; else fail "man non-packaged path neither man nor help" "marker=$(cat -- "$work/script2_marker" 2>/dev/null) calls=$(cat -- "$man_calls")"; fi
+printf 'CMD PAGE\n' > "$work/man_page_cmd"
+: > "$man_calls"
+nandakke_man_resolve "$work/pkg/cmd" ''
+assert_array "man absolute packaged custom path uses basename" 'man' 'cmd' 'CMD PAGE'
+NANDAKKE_PACKAGED_DIRS=("${saved_packaged[@]}")
+PATH=$saved_path
+rm -f -- "$work/man_page_grep" "$work/man_page_cmd"
+
+# ラッパー・予約語の読み飛ばし
+nandakke_lex_commands 'sudo apt install x'
+assert_array "wrapper sudo" 'apt'
+nandakke_lex_commands 'env FOO=1 make'
+assert_array "wrapper env" 'make'
+nandakke_lex_commands 'nohup cmd'
+assert_array "wrapper nohup" 'cmd'
+nandakke_lex_commands 'time cmd'
+assert_array "wrapper time" 'cmd'
+nandakke_lex_commands 'xargs grep'
+assert_array "wrapper xargs" 'grep'
+nandakke_lex_commands 'timeout 5 curl x'
+assert_array "wrapper timeout" 'curl'
+nandakke_lex_commands 'for f in *; do rm $f; done'
+assert_array "reserved for/do" 'rm'
+nandakke_lex_commands 'if true; then grep x f; else head f; fi'
+assert_array "reserved if/then/else/fi" 'true' 'grep' 'head'
+alias g='git'
+nandakke_alias_expand_buffer 'sudo g log'
+assert_array "alias expansion after wrapper" 'sudo' 'git' 'log'
+unalias g 2>/dev/null
+: > "$man_calls"
+printf 'GREP PAGE\n' > "$work/man_page_grep"
+printf 'SUDO PAGE\n' > "$work/man_page_sudo"
+nandakke_man_gather 'sudo grep x'
+reply=("${NANDAKKE_MAN_SOURCES[@]}")
+assert_array "man gather wrapper inner command" 'grep: man'
+if [[ $(cat -- "$man_calls") == 'grep' ]]; then pass "man gather does not use wrapper man"; else fail "man gather does not use wrapper man" "$(cat -- "$man_calls")"; fi
+: > "$man_calls"
+nandakke_man_gather 'for f in *; do grep x $f; done'
+reply=("${NANDAKKE_MAN_SOURCES[@]}")
+assert_array "man gather reserved inner command" 'grep: man'
+nandakke_mask_begin
+nandakke_mask_text 'sudo mysql -u root -psecret'
+if [[ $reply[1] == 'sudo mysql -u root -p<伏せ1:パスワード>' ]]; then pass "mask password command after wrapper"; else fail "mask password command after wrapper" "$reply[1]"; fi
+rm -f -- "$work/man_page_grep" "$work/man_page_sudo"
+
+# BSD man の太字 (文字\b文字)
+printf 'g\bgr\be\n' > "$work/man_page_overstrike"
+nandakke_man_get_page overstrike
+assert_eq "man strips bold overstrike" "$reply[1]" 'gre'
+rm -f -- "$work/man_page_overstrike"
+
+# カーソル位置のコマンド (区切り直前)
+nandakke_lex_command_at_cursor 'ls a| grep a' 4
+assert_array "command at cursor before pipe" 'ls'
+nandakke_lex_command_at_cursor 'ls a | grep a' 5
+assert_array "command at cursor before spaced pipe" 'ls'
+nandakke_lex_command_at_cursor 'ls a | grep a' 6
+assert_array "command at cursor after pipe" 'grep'
+nandakke_lex_command_at_cursor $'echo a\nls b' 7
+assert_array "command at cursor after newline" 'ls'
+
+# Alt+H の語の直後のオプション
+nandakke_man_option_at_cursor 'grep -r' 7
+assert_array "man option after short option" '-r'
+nandakke_man_option_at_cursor 'grep -rn' 8
+assert_array "man option after bundled option" '-n'
+if nandakke_lex_option_at_cursor 'grep -r' 7; then fail "explain option at end stays off" "$reply[1]"; else pass "explain option at end stays off"; fi
+
+# マスキング: 複数行・未閉じ引用符・継続行
+nandakke_mask_begin
+nandakke_mask_text $'for i in 1 2\ndo\n echo $i\ndone'
+assert_eq "mask preserves multiline newlines" "$reply[1]" $'for i in 1 2\ndo\n echo $i\ndone'
+nandakke_mask_begin
+nandakke_mask_text $'ls # c1\ngrep x'
+assert_eq "mask preserves comment newline" "$reply[1]" $'ls # c1\ngrep x'
+nandakke_mask_begin
+nandakke_mask_text 'curl "https://u:pw@host/'
+assert_eq "mask unclosed url quote" "$reply[1]" 'curl "https://u:<伏せ1:パスワード>@host/'
+nandakke_mask_begin
+nandakke_mask_text 'echo "Authorization: Bearer abc'
+assert_eq "mask unclosed auth header" "$reply[1]" 'echo "Authorization: <伏せ1:トークン>'
+nandakke_mask_begin
+nandakke_mask_text $'echo a\\\nb --token xyz; echo ab --token q'
+assert_eq "mask continuation and repeated word" "$reply[1]" $'echo a\\\nb --token <伏せ1:トークン>; echo ab --token <伏せ2:トークン>'
+
+# マスキング: 同じ秘密の再出現・部分文字列
+nandakke_mask_begin
+nandakke_mask_text 'x --token ab && echo ab'
+assert_eq "mask same secret second position" "$reply[1]" 'x --token <伏せ1:トークン> && echo <伏せ1:トークン>'
+assert_eq "mask same secret count" "$NANDAKKE_MASK_COUNT" '1'
+nandakke_mask_begin
+nandakke_mask_text 'export API_TOKEN=abc; curl -d abc'
+assert_eq "mask same assignment value later" "$reply[1]" 'export API_TOKEN=<伏せ1:トークン>; curl -d <伏せ1:トークン>'
+nandakke_mask_begin
+nandakke_mask_text 'x --token ab && echo abc'
+assert_eq "mask does not replace substring" "$reply[1]" 'x --token <伏せ1:トークン> && echo abc'
+nandakke_mask_begin
+nandakke_mask_text 'x --token 1'
+nandakke_mask_apply_known 'echo <伏せ1:トークン> 1 abc'
+assert_eq "mask apply known keeps markers and words" "$reply[1]" 'echo <伏せ1:トークン> <伏せ1:トークン> abc'
+nandakke_mask_begin
+nandakke_mask_text 'x --token ab'
+nandakke_mask_apply_known 'echo abc ab'
+assert_eq "mask apply known no substring" "$reply[1]" 'echo abc <伏せ1:トークン>'
+
+# マスキング: 引用符の中・$(...) の中
+nandakke_mask_begin
+nandakke_mask_text 'sh -c "curl -u user:pass http://x"'
+assert_eq "mask inside double quoted command" "$reply[1]" 'sh -c "curl -u user:<伏せ1:パスワード> http://x"'
+nandakke_mask_begin
+nandakke_mask_text 'sh -c "echo abc" --token abc'
+assert_eq "mask same secret inside quoted command" "$reply[1]" 'sh -c "echo <伏せ1:トークン>" --token <伏せ1:トークン>'
+nandakke_mask_begin
+nandakke_mask_text "ssh h \"curl -H 'Authorization: Bearer abc' x\""
+assert_eq "mask inside nested quoted command" "$reply[1]" "ssh h \"curl -H 'Authorization: <伏せ1:トークン>' x\""
+nandakke_mask_begin
+nandakke_mask_text 'echo $(curl -u a:b http://x)'
+assert_eq "mask inside command substitution" "$reply[1]" 'echo $(curl -u a:<伏せ1:パスワード> http://x)'
+
+# マスキング: コメントの中
+nandakke_mask_begin
+nandakke_mask_text 'ls # ghp_1234567890abcdef'
+assert_eq "mask token in comment" "$reply[1]" 'ls # <伏せ1:トークン>'
+nandakke_mask_begin
+nandakke_mask_text 'curl x # token=hunter2'
+assert_eq "mask keyword pair in comment" "$reply[1]" 'curl x # token=<伏せ1:パスワード>'
+nandakke_mask_begin
+nandakke_mask_text 'ls # deploy 8fK2mQ9xLp3Zr7Tb'
+assert_eq "mask random token in comment" "$reply[1]" 'ls # deploy <伏せ1:ランダムな値>'
+
+# マスキング: URL のユーザー名位置のトークン
+nandakke_mask_begin
+nandakke_mask_text 'https://ghp_1234567890abcdef@github.com/x/y'
+assert_eq "mask token-only url username" "$reply[1]" 'https://<伏せ1:トークン>@github.com/x/y'
+
+# マスキング: mysql の -p と sshpass
+nandakke_mask_begin
+nandakke_mask_text 'mysql -u root -p mydb'
+assert_eq "mysql -p separated not password" "$reply[1]" 'mysql -u root -p mydb'
+assert_eq "mysql -p separated count" "$NANDAKKE_MASK_COUNT" '0'
+nandakke_mask_begin
+nandakke_mask_text 'mysql -p -h host'
+assert_eq "mysql -p before option not password" "$reply[1]" 'mysql -p -h host'
+assert_eq "mysql -p before option count" "$NANDAKKE_MASK_COUNT" '0'
+nandakke_mask_begin
+nandakke_mask_text 'sshpass -p pass ssh host'
+assert_eq "sshpass -p separated still password" "$reply[1]" 'sshpass -p <伏せ1:パスワード> ssh host'
+
+# マスキング: 形と位置の追加
+for tok in 'xoxb-abc123' 'xoxp-abc123' 'AIzaSyDummy123' 'glpat-abc123' 'sk_live_abc123' 'sk_test_abc123' 'npm_abc123'; do
+  nandakke_mask_begin
+  nandakke_mask_text "echo $tok"
+  if [[ $reply[1] == 'echo <伏せ1:トークン>' ]]; then pass "mask token shape $tok"; else fail "mask token shape $tok" "$reply[1]"; fi
+done
+nandakke_mask_begin
+nandakke_mask_text 'redis-cli -a hunter2 GET k'
+assert_eq "mask redis-cli -a" "$reply[1]" 'redis-cli -a <伏せ1:パスワード> GET k'
+nandakke_mask_begin
+nandakke_mask_text 'docker login -p hunter2'
+assert_eq "mask docker login -p" "$reply[1]" 'docker login -p <伏せ1:パスワード>'
+nandakke_mask_begin
+nandakke_mask_text 'docker login --password hunter2'
+assert_eq "mask docker login --password" "$reply[1]" 'docker login --password <伏せ1:パスワード>'
+
+# claude 応答の JSON 解凍
+_nandakke_json_unescape 'line1\u000aline2'
+assert_eq "json unescape u000a newline" "$reply[1]" $'line1\nline2'
+_nandakke_json_unescape '\ud83d\ude00'
+assert_eq "json unescape surrogate pair" "$reply[1]" $'\U0001F600'
+_nandakke_json_unescape '\u3042'
+assert_eq "json unescape multibyte" "$reply[1]" $'\u3042'
+
+# 一時ファイルと INT trap の復元
+_nandakke_make_tempfile
+tmp1=$reply[1]
+_nandakke_make_tempfile
+tmp2=$reply[1]
+if [[ -n $tmp1 && -n $tmp2 && $tmp1 != $tmp2 && -f $tmp1 && -f $tmp2 && $tmp1 == *nandakke* ]]; then
+  pass "make tempfile creates unique files"
+else
+  fail "make tempfile creates unique files" "tmp1=[$tmp1] tmp2=[$tmp2]"
+fi
+rm -f -- "$tmp1" "$tmp2"
+trap 'typeset -g _nandakke_test_int=1' INT
+print -r -- '#!/bin/sh
+cat >/dev/null
+printf "%s" "{\"type\":\"result\",\"is_error\":false,\"result\":\"ok\",\"usage\":{\"input_tokens\":1,\"output_tokens\":1}}"' >| "$work/bin/trap_claude"
+chmod +x "$work/bin/trap_claude"
+NANDAKKE_CLAUDE_BIN="$work/bin/trap_claude" nandakke_ai_call_widget p m >/dev/null 2>&1
+trap >| "$work/trap_out"
+if [[ $(<"$work/trap_out") == *'_nandakke_test_int'* ]]; then pass "save and restore INT trap"; else fail "save and restore INT trap" "$(<"$work/trap_out")"; fi
+trap - INT
+
+# claude のタイムアウト
+if (( ${+NANDAKKE_TIMEOUT} )); then pass "timeout default is set"; else fail "timeout default is set" "unset"; fi
+assert_eq "timeout default seconds" "${NANDAKKE_TIMEOUT:-}" '60'
+cat > "$work/bin/slow_claude" <<SH
+#!/bin/sh
+sleep 5
+SH
+chmod +x "$work/bin/slow_claude"
+cat > "$work/bin/retry_claude" <<SH
+#!/bin/sh
+sleep 5
+SH
+chmod +x "$work/bin/retry_claude"
+unfunction nandakke_claude_exec 2>/dev/null
+source "$root/lib/claude.zsh"
+saved_bin=${NANDAKKE_CLAUDE_BIN:-}
+saved_timeout=${NANDAKKE_TIMEOUT:-}
+NANDAKKE_CLAUDE_BIN="$work/bin/slow_claude"
+NANDAKKE_TIMEOUT=1
+_nandakke_now_seconds
+t_start=$reply[1]
+nandakke_claude_call 'p' '' >/dev/null 2>/dev/null
+st=$?
+_nandakke_now_seconds
+t_end=$reply[1]
+if (( st == 124 )); then pass "claude call timeout status"; else fail "claude call timeout status" "status=$st"; fi
+if (( t_end - t_start < 3 )); then pass "claude call timeout returns quickly"; else fail "claude call timeout returns quickly" "elapsed=$(( t_end - t_start ))"; fi
+NANDAKKE_CLAUDE_BIN=$saved_bin
+NANDAKKE_TIMEOUT=$saved_timeout
+
+# タイムアウトを上書きされた実行関数にも適用する
+nandakke_claude_exec() { sleep 5; }
+NANDAKKE_TIMEOUT=1
+_nandakke_now_seconds
+t_start=$reply[1]
+nandakke_claude_call 'p' '' >/dev/null 2>/dev/null
+st=$?
+_nandakke_now_seconds
+t_end=$reply[1]
+if (( st == 124 )); then pass "claude overridden exec timeout status"; else fail "claude overridden exec timeout status" "status=$st"; fi
+if (( t_end - t_start < 3 )); then pass "claude overridden exec timeout returns quickly"; else fail "claude overridden exec timeout returns quickly" "elapsed=$(( t_end - t_start ))"; fi
+NANDAKKE_TIMEOUT=$saved_timeout
+unfunction nandakke_claude_exec 2>/dev/null
+source "$root/lib/claude.zsh"
+
+# README の interactivecomments
+readme=$(<"$root/README.md")
+if [[ $readme == *interactivecomments* && $readme == *'設定を変えない'* ]]; then
+  pass "README mentions interactivecomments"
+else
+  fail "README mentions interactivecomments" "missing"
+fi
+
 # 擬似端末での統合テスト
 zmodload zsh/zpty 2>/dev/null
 mkdir -p "$work/bin" "$work/home" "$work/cache"
@@ -624,7 +915,7 @@ case "\$1" in
     printf '       -r, --recursive\n'
     printf '       -n, --line-number\n'
     ;;
-  head|git|git-log|cat) printf 'FAKE MAN %s\n' "\$1" ;;
+  head|git|git-log|cat|ls) printf 'FAKE MAN %s\n' "\$1" ;;
   *) exit 1 ;;
 esac
 SH
@@ -635,6 +926,14 @@ cat > "$work/claude_stdin"
 printf '%s\n' "\$@" > "$work/claude_pty_args"
 printf 'call\n' >> "$work/claude_calls"
 case "\$*" in
+  *'希望: エラー'*)
+    printf '{"type":"result","is_error":true,"result":"Not logged in. Please run /login"}\n'
+    exit 1
+    ;;
+  *'希望: 遅い'*)
+    sleep 5
+    result='NANDAKKE_COMMAND\nls -la\nNANDAKKE_EXPLANATION\n遅い応答です。'
+    ;;
   *キャンセル*)
     sleep 5
     result='NANDAKKE_COMMAND\ngrep -r foo\nNANDAKKE_EXPLANATION\n-r を足しました。'
@@ -1038,6 +1337,237 @@ if zpty -b "$pty_name" "$pty_cmd"; then
   zpty -d "$pty_name" 2>/dev/null
 else
   fail "pty shell started" "zpty failed"
+fi
+
+# ZLE の継続行で BUFFER と PREBUFFER が分かれることを確認
+cat > "$work/probe_widget.zsh" <<SH
+_probe_enter() {
+  print -r -- "\$CONTEXT|\$BUFFER|\$PREBUFFER" >| "$work/probe_result"
+  zle .accept-line
+}
+zle -N _probe_enter
+bindkey -M main '^M' _probe_enter
+bindkey -M emacs '^M' _probe_enter
+SH
+rm -f -- "$work/probe_result"
+if zpty -b ndkprobe "env PS1='PR> ' HOME=$work/home LANG=C.UTF-8 TERM=xterm-256color $zsh_bin -f"; then
+  sleep 0.5
+  pty_drain ndkprobe
+  pty_write ndkprobe "source ${(q)work}/probe_widget.zsh"$'\r'
+  sleep 0.4
+  pty_drain ndkprobe
+  pty_write ndkprobe $'echo foo \\\n'
+  sleep 0.2
+  pty_write ndkprobe $'bar\r'
+  sleep 0.4
+  if [[ -f "$work/probe_result" ]]; then
+    probe_line=$(<"$work/probe_result")
+  else
+    probe_line=''
+  fi
+  if [[ $probe_line == 'cont|bar|echo foo \'* ]]; then
+    pass "zle continuation splits buffer and prebuffer"
+  else
+    fail "zle continuation splits buffer and prebuffer" "[$probe_line]"
+  fi
+  zpty -d ndkprobe 2>/dev/null
+else
+  fail "zle continuation probe started" "zpty failed"
+fi
+
+# 追加の擬似端末テスト (継続行・履歴・カーソル位置・エラー・タイムアウト)
+mkdir -p "$work/cache2" "$work/bin" "$work/home"
+: > "$work/claude_calls"
+pty_name2=ndkpty2
+pty_cmd2="env PS1='N2> ' HOME=$work/home LANG=C.UTF-8 TERM=xterm-256color NANDAKKE_ENTER_SUPPRESS_SECONDS=0.01 NANDAKKE_TIMEOUT=1 NANDAKKE_CLAUDE_BIN=$work/fake_claude NANDAKKE_CACHE_DIR=$work/cache2 PATH=$work/bin:$work/other:/usr/bin:/bin $zsh_bin -f"
+if zpty -b "$pty_name2" "$pty_cmd2"; then
+  pty_read_until "$pty_name2" 'N2> ' 5 >/dev/null 2>&1 || true
+  pty_write "$pty_name2" "source ${(q)root}/nandakke.zsh; NANDAKKE_PACKAGED_DIRS=($work/bin); print -r -- \"N2\"'_READY'"$'\n'
+  if pty_read_until "$pty_name2" 'N2_READY' 5; then
+    pass "pty2 shell sourced nandakke"
+  else
+    fail "pty2 shell sourced nandakke" "$pty_out"
+  fi
+
+  # 継続行 (バックスラッシュ)
+  pty_drain "$pty_name2"
+  rm -f -- "$work/grep_ran"
+  calls_before=$(wc -l < "$work/claude_calls")
+  pty_write "$pty_name2" '_nandakke_rewrite_guard_until=0'$'\n'
+  pty_read_until "$pty_name2" 'N2> ' 3 >/dev/null 2>&1 || true
+  pty_drain "$pty_name2"
+  pty_write "$pty_name2" $'grep foo \\\n'
+  sleep 0.2
+  pty_write "$pty_name2" $'--bar # heading\r'
+  if pty_read_until "$pty_name2" 'GREP OUTPUT' 5 && [[ -f "$work/grep_ran" ]] && [[ $(wc -l < "$work/claude_calls") == $calls_before ]]; then
+    pass "pty continuation line with hash runs without ai"
+  else
+    fail "pty continuation line with hash runs without ai" "calls=$(wc -l < "$work/claude_calls") want=$calls_before ran=$(cat -- "$work/grep_ran" 2>/dev/null) out=[$pty_out]"
+  fi
+
+  # 継続行 (ヒアドキュメント)
+  pty_read_until "$pty_name2" 'N2> ' 3 >/dev/null 2>&1 || true
+  pty_drain "$pty_name2"
+  calls_before=$(wc -l < "$work/claude_calls")
+  pty_write "$pty_name2" $'cat <<EOF\r'
+  sleep 0.15
+  pty_write "$pty_name2" $'# HEREDOC_MARKER\r'
+  sleep 0.15
+  pty_write "$pty_name2" $'EOF\r'
+  pty_read_until "$pty_name2" 'N2> ' 4 >/dev/null 2>&1 || true
+  if [[ $(wc -l < "$work/claude_calls") == $calls_before ]]; then
+    pass "pty heredoc hash line does not call ai"
+  else
+    fail "pty heredoc hash line does not call ai" "calls=$(wc -l < "$work/claude_calls") want=$calls_before out=[$pty_out]"
+  fi
+
+  # 継続行 (for)
+  pty_drain "$pty_name2"
+  calls_before=$(wc -l < "$work/claude_calls")
+  pty_write "$pty_name2" $'for i in 1 2\r'
+  sleep 0.15
+  pty_write "$pty_name2" $'do\r'
+  sleep 0.15
+  pty_write "$pty_name2" $'echo $i # heading\r'
+  sleep 0.15
+  pty_write "$pty_name2" $'done\r'
+  pty_read_until "$pty_name2" 'N2> ' 4 >/dev/null 2>&1 || true
+  if [[ $(wc -l < "$work/claude_calls") == $calls_before ]]; then
+    pass "pty for continuation hash line does not call ai"
+  else
+    fail "pty for continuation hash line does not call ai" "calls=$(wc -l < "$work/claude_calls") want=$calls_before out=[$pty_out]"
+  fi
+
+  # vared
+  pty_drain "$pty_name2"
+  calls_before=$(wc -l < "$work/claude_calls")
+  pty_write "$pty_name2" $'x=""; vared x\r'
+  sleep 0.2
+  pty_write "$pty_name2" $'# heading\r'
+  sleep 0.2
+  pty_write "$pty_name2" $'print -r -- "XVAR=[$x]"\r'
+  if pty_read_until "$pty_name2" 'XVAR=[# heading]' 5 && [[ $(wc -l < "$work/claude_calls") == $calls_before ]]; then
+    pass "pty vared hash line does not call ai"
+  else
+    fail "pty vared hash line does not call ai" "calls=$(wc -l < "$work/claude_calls") want=$calls_before out=[$pty_out]"
+  fi
+
+  # select
+  pty_read_until "$pty_name2" 'N2> ' 3 >/dev/null 2>&1 || true
+  pty_drain "$pty_name2"
+  calls_before=$(wc -l < "$work/claude_calls")
+  pty_write "$pty_name2" $'select z in a b; do break; done\r'
+  sleep 0.2
+  pty_write "$pty_name2" $'# heading\r'
+  sleep 0.2
+  pty_write "$pty_name2" $'1\r'
+  pty_read_until "$pty_name2" 'N2> ' 4 >/dev/null 2>&1 || true
+  if [[ $(wc -l < "$work/claude_calls") == $calls_before ]]; then
+    pass "pty select hash line does not call ai"
+  else
+    fail "pty select hash line does not call ai" "calls=$(wc -l < "$work/claude_calls") want=$calls_before out=[$pty_out]"
+  fi
+
+  # 履歴から戻した行は書き換えず実行する
+  pty_drain "$pty_name2"
+  pty_write "$pty_name2" '_nandakke_rewrite_guard_until=0'$'\n'
+  pty_read_until "$pty_name2" 'N2> ' 3 >/dev/null 2>&1 || true
+  pty_drain "$pty_name2"
+  rm -f -- "$work/grep_ran"
+  pty_write "$pty_name2" $'grep foo # memo\n'
+  pty_read_until "$pty_name2" 'GREP OUTPUT' 5 >/dev/null 2>&1 || true
+  pty_read_until "$pty_name2" 'N2> ' 3 >/dev/null 2>&1 || true
+  calls_before=$(wc -l < "$work/claude_calls")
+  rm -f -- "$work/grep_ran"
+  pty_drain "$pty_name2"
+  pty_write "$pty_name2" $'\e[A'
+  sleep 0.2
+  pty_write "$pty_name2" $'\r'
+  if pty_read_until "$pty_name2" 'GREP OUTPUT' 5 && [[ -f "$work/grep_ran" ]] && [[ $(wc -l < "$work/claude_calls") == $calls_before ]]; then
+    pass "pty history recalled line executes without ai"
+  else
+    fail "pty history recalled line executes without ai" "calls=$(wc -l < "$work/claude_calls") want=$calls_before ran=$(cat -- "$work/grep_ran" 2>/dev/null) out=[$pty_out]"
+  fi
+
+  # Alt+H カーソルがパイプの直前
+  pty_read_until "$pty_name2" 'N2> ' 3 >/dev/null 2>&1 || true
+  pty_drain "$pty_name2"
+  rm -f -- "$work/less_calls" "$work/less_content" "$work/pty_man_calls"
+  pty_write "$pty_name2" 'ls a| grep a'
+  sleep 0.15
+  pty_write "$pty_name2" $'\x01\x1b[C\x1b[C\x1b[C\x1b[C'
+  sleep 0.1
+  pty_write "$pty_name2" $'\x1bh'
+  if pty_read_until "$pty_name2" 'FAKE LESS OPEN' 5; then
+    if grep -q '^ls$' "$work/pty_man_calls" && [[ $(<"$work/less_content") == *'FAKE MAN ls'* ]]; then
+      pass "pty alt-h before pipe opens left command man"
+    else
+      fail "pty alt-h before pipe opens left command man" "man=$(cat -- "$work/pty_man_calls") content=$(cat -- "$work/less_content")"
+    fi
+  else
+    fail "pty alt-h before pipe opens left command man" "$pty_out"
+  fi
+  pty_write "$pty_name2" 'q'
+  pty_read_until "$pty_name2" 'FAKE LESS CLOSED' 5 >/dev/null 2>&1 || true
+  sleep 0.1
+  pty_drain "$pty_name2"
+  pty_write "$pty_name2" $'\x15'
+  sleep 0.1
+  pty_drain "$pty_name2"
+
+  # Alt+H カーソルがオプションの語の直後
+  rm -f -- "$work/less_calls" "$work/less_content" "$work/pty_man_calls"
+  pty_write "$pty_name2" 'grep -r'
+  sleep 0.15
+  pty_write "$pty_name2" $'\x1bh'
+  if pty_read_until "$pty_name2" 'FAKE LESS OPEN' 5; then
+    less_line=$(<"$work/less_calls")
+    if [[ $less_line == *'-p '* && $less_line == *'-r'* ]]; then
+      pass "pty alt-h after option word opens option position"
+    else
+      fail "pty alt-h after option word opens option position" "$less_line"
+    fi
+  else
+    fail "pty alt-h after option word opens option position" "$pty_out"
+  fi
+  pty_write "$pty_name2" 'q'
+  pty_read_until "$pty_name2" 'FAKE LESS CLOSED' 5 >/dev/null 2>&1 || true
+  sleep 0.1
+  pty_drain "$pty_name2"
+  pty_write "$pty_name2" $'\x15'
+  sleep 0.1
+  pty_drain "$pty_name2"
+
+  # claude が exit 1 で stdout にエラー JSON
+  pty_write "$pty_name2" '_nandakke_rewrite_guard_until=0'$'\n'
+  pty_read_until "$pty_name2" 'N2> ' 3 >/dev/null 2>&1 || true
+  pty_drain "$pty_name2"
+  pty_write "$pty_name2" $'# エラー\r'
+  if pty_read_until "$pty_name2" 'Not logged in. Please run /login' 5; then
+    pass "pty claude exit 1 shows json cause"
+  else
+    fail "pty claude exit 1 shows json cause" "$pty_out"
+  fi
+  pty_read_until "$pty_name2" 'N2> ' 3 >/dev/null 2>&1 || true
+  pty_drain "$pty_name2"
+
+  # claude タイムアウト
+  pty_write "$pty_name2" '_nandakke_rewrite_guard_until=0'$'\n'
+  pty_read_until "$pty_name2" 'N2> ' 3 >/dev/null 2>&1 || true
+  pty_drain "$pty_name2"
+  pty_write "$pty_name2" $'# 遅い\r'
+  if pty_read_until "$pty_name2" 'タイムアウト' 4; then
+    pass "pty claude timeout shows cause"
+  else
+    fail "pty claude timeout shows cause" "$pty_out"
+  fi
+  pty_write "$pty_name2" $'\x15'
+  sleep 0.1
+  pty_drain "$pty_name2"
+
+  zpty -d "$pty_name2" 2>/dev/null
+else
+  fail "pty2 shell started" "zpty failed"
 fi
 
 if (( failed )); then

@@ -1,9 +1,37 @@
+_nandakke_man_word_left_of_cursor() {
+  emulate -L zsh
+  local buf=$1 cursor=$2 end start ch
+  end=$cursor
+  while (( end >= 1 )); do
+    ch=${buf[end]}
+    [[ $ch == ' ' || $ch == $'\t' ]] || break
+    (( end-- ))
+  done
+  (( end >= 1 )) || return 1
+  ch=${buf[end]}
+  _nandakke_lex_is_word_boundary "$ch" && return 1
+  start=$end
+  while (( start > 1 )); do
+    ch=${buf[$((start-1))]}
+    _nandakke_lex_is_word_boundary "$ch" && break
+    (( start-- ))
+  done
+  local word=${buf[$start,$end]}
+  reply=("$word" $(( ${#word} - 1 )))
+}
+
 nandakke_man_option_at_cursor() {
   emulate -L zsh
   local buf=$1 cursor=$2 word offset rest base ch
-  nandakke_lex_option_token_at_cursor "$buf" "$cursor" || return 1
-  word=$reply[1]
-  offset=$reply[2]
+  if ! nandakke_lex_option_token_at_cursor "$buf" "$cursor"; then
+    _nandakke_man_word_left_of_cursor "$buf" "$cursor" || return 1
+    word=$reply[1]
+    [[ $word == -* && $word != '-' ]] || return 1
+    offset=$reply[2]
+  else
+    word=$reply[1]
+    offset=$reply[2]
+  fi
   if [[ $word == --* ]]; then
     base=${word%%=*}
     [[ $base == '--' ]] && return 1

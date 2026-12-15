@@ -16,15 +16,79 @@ nandakke_claude_args() {
 
 nandakke_claude_exec() {
   local bin=${NANDAKKE_CLAUDE_BIN:-claude}
-  "$bin" "$@"
+  local limit=${NANDAKKE_TIMEOUT:-60}
+  : _NANDAKKE_CLAUDE_DEFAULT_EXEC_MARKER
+  if (( ${+commands[timeout]} )) && [[ $limit == <-> ]] && (( limit > 0 )); then
+    timeout "$limit" "$bin" "$@"
+  else
+    "$bin" "$@"
+  fi
+}
+
+_nandakke_claude_call_background() {
+  emulate -L zsh
+  local material=$1
+  shift
+  local -a args=("$@")
+  local outfile='' errfile='' pid='' rc=0 timed_out=0
+  local limit=${NANDAKKE_TIMEOUT:-60}
+  _nandakke_make_tempfile || {
+    printf '%s' "$material" | nandakke_claude_exec "${args[@]}"
+    return $?
+  }
+  outfile=$reply[1]
+  _nandakke_make_tempfile || {
+    _nandakke_remove_file "$outfile"
+    printf '%s' "$material" | nandakke_claude_exec "${args[@]}"
+    return $?
+  }
+  errfile=$reply[1]
+  {
+    trap - EXIT
+    printf '%s' "$material" | nandakke_claude_exec "${args[@]}"
+  } >"$outfile" 2>"$errfile" &
+  pid=$!
+  _nandakke_now_seconds
+  local start=$reply[1] now elapsed
+  while kill -0 "$pid" 2>/dev/null; do
+    _nandakke_now_seconds
+    now=$reply[1]
+    elapsed=$(( now - start ))
+    if (( elapsed >= limit )); then
+      kill -TERM "$pid" 2>/dev/null
+      timed_out=1
+      break
+    fi
+    if ! zmodload -F zsh/zselect b:zselect 2>/dev/null && ! zmodload zsh/zselect 2>/dev/null; then
+      sleep 0.05
+    else
+      zselect -t 5 2>/dev/null
+    fi
+  done
+  wait "$pid" 2>/dev/null
+  rc=$?
+  if (( timed_out )); then
+    rc=124
+  fi
+  cat -- "$outfile" 2>/dev/null
+  cat -- "$errfile" >&2 2>/dev/null
+  _nandakke_remove_file "$outfile"
+  _nandakke_remove_file "$errfile"
+  return $rc
 }
 
 nandakke_claude_call() {
   emulate -L zsh
   local request_prompt=$1 material=$2 system_prompt=${3:-}
   local -a args
+  local limit=${NANDAKKE_TIMEOUT:-60}
   nandakke_claude_args "$request_prompt" "$system_prompt"
   args=("${reply[@]}")
+  if [[ ${functions[nandakke_claude_exec]-} != *_NANDAKKE_CLAUDE_DEFAULT_EXEC_MARKER* ]] \
+    && (( ${+commands[timeout]} )) && [[ $limit == <-> ]] && (( limit > 0 )); then
+    _nandakke_claude_call_background "$material" "${args[@]}"
+    return $?
+  fi
   printf '%s' "$material" | nandakke_claude_exec "${args[@]}"
 }
 
@@ -62,9 +126,51 @@ _nandakke_json_extract_string() {
   reply=("$raw")
 }
 
+_nandakke_json_utf8_char() {
+  emulate -L zsh
+  local -i cp=$1
+  local hex ch byte_ch
+  if (( cp < 0 || cp > 0x10FFFF )); then
+    cp=0xFFFD
+  fi
+  if (( cp < 0x80 )); then
+    printf -v hex '%02x' $cp
+    printf -v ch '%b' "\\x$hex"
+  elif (( cp < 0x800 )); then
+    printf -v hex '%02x' $(( 0xC0 | (cp >> 6) ))
+    printf -v ch '%b' "\\x$hex"
+    printf -v hex '%02x' $(( 0x80 | (cp & 0x3F) ))
+    printf -v byte_ch '%b' "\\x$hex"
+    ch+=$byte_ch
+  elif (( cp < 0x10000 )); then
+    printf -v hex '%02x' $(( 0xE0 | (cp >> 12) ))
+    printf -v ch '%b' "\\x$hex"
+    printf -v hex '%02x' $(( 0x80 | ((cp >> 6) & 0x3F) ))
+    printf -v byte_ch '%b' "\\x$hex"
+    ch+=$byte_ch
+    printf -v hex '%02x' $(( 0x80 | (cp & 0x3F) ))
+    printf -v byte_ch '%b' "\\x$hex"
+    ch+=$byte_ch
+  else
+    printf -v hex '%02x' $(( 0xF0 | (cp >> 18) ))
+    printf -v ch '%b' "\\x$hex"
+    printf -v hex '%02x' $(( 0x80 | ((cp >> 12) & 0x3F) ))
+    printf -v byte_ch '%b' "\\x$hex"
+    ch+=$byte_ch
+    printf -v hex '%02x' $(( 0x80 | ((cp >> 6) & 0x3F) ))
+    printf -v byte_ch '%b' "\\x$hex"
+    ch+=$byte_ch
+    printf -v hex '%02x' $(( 0x80 | (cp & 0x3F) ))
+    printf -v byte_ch '%b' "\\x$hex"
+    ch+=$byte_ch
+  fi
+  reply=("$ch")
+}
+
 _nandakke_json_unescape() {
   emulate -L zsh
-  local raw=$1 out='' ch next hex i=1 len=${#1}
+  local raw=$1 out='' ch next hex low_hex i=1 len=${#1}
+  local -i cp low
   while (( i <= len )); do
     ch=${raw[i]}
     if [[ $ch == '\' ]]; then
@@ -83,8 +189,30 @@ _nandakke_json_unescape() {
         u)
           hex=${raw[$((i+1)),$((i+4))]}
           if [[ $hex =~ '^[0-9A-Fa-f]{4}$' ]]; then
-            out+=$(printf "\\u$hex")
+            cp=$(( 16#${hex} ))
             (( i += 4 ))
+            if (( cp >= 0xD800 && cp <= 0xDBFF )); then
+              if [[ ${raw[$((i+1)),$((i+2))]} == '\u' ]]; then
+                low_hex=${raw[$((i+3)),$((i+6))]}
+                if [[ $low_hex =~ '^[0-9A-Fa-f]{4}$' ]]; then
+                  low=$(( 16#${low_hex} ))
+                  if (( low >= 0xDC00 && low <= 0xDFFF )); then
+                    cp=$(( 0x10000 + ((cp - 0xD800) << 10) + (low - 0xDC00) ))
+                    (( i += 6 ))
+                  else
+                    cp=0xFFFD
+                  fi
+                else
+                  cp=0xFFFD
+                fi
+              else
+                cp=0xFFFD
+              fi
+            elif (( cp >= 0xDC00 && cp <= 0xDFFF )); then
+              cp=0xFFFD
+            fi
+            _nandakke_json_utf8_char $cp
+            out+=$reply[1]
           else
             out+=$next
           fi

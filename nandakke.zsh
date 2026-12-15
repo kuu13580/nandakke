@@ -44,5 +44,6 @@ if [[ ${NANDAKKE_NO_DEFAULT_KEYS:-0} != 1 ]]; then
   bindkey '^[H' nandakke-man 2>/dev/null
   bindkey -M emacs '^M' nandakke-rewrite 2>/dev/null
   bindkey -M viins '^M' nandakke-rewrite 2>/dev/null
+  bindkey -M vicmd '^M' nandakke-rewrite 2>/dev/null
   bindkey '^M' nandakke-rewrite 2>/dev/null
 fi

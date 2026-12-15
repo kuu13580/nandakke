@@ -18,3 +18,25 @@ zmodload zsh/datetime 2>/dev/null
 if (( ! ${+NANDAKKE_ENTER_SUPPRESS_SECONDS} )); then
   typeset -g NANDAKKE_ENTER_SUPPRESS_SECONDS=0.3
 fi
+if (( ! ${+NANDAKKE_TIMEOUT} )); then
+  typeset -gi NANDAKKE_TIMEOUT=60
+fi
+
+_nandakke_make_tempfile() {
+  emulate -L zsh
+  local dir=${TMPDIR:-/tmp} file='' attempt
+  if (( ${+commands[mktemp]} )); then
+    file=$(mktemp "$dir/nandakke.XXXXXXXXXX" 2>/dev/null) || file=''
+  fi
+  if [[ -z $file ]]; then
+    for attempt in {1..100}; do
+      file="$dir/nandakke.$$.${RANDOM}${RANDOM}"
+      if ( umask 077; setopt noclobber; : > "$file" ) 2>/dev/null; then
+        break
+      fi
+      file=''
+    done
+  fi
+  [[ -n $file ]] || return 1
+  reply=("$file")
+}

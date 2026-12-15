@@ -9,6 +9,47 @@ nandakke_man_is_packaged_path() {
   return 1
 }
 
+nandakke_man_target() {
+  emulate -L zsh
+  local cmd=$1
+  [[ -n $cmd && $cmd != -* ]] || return 1
+  if [[ $cmd == */* ]]; then
+    if [[ $cmd == /* ]] && nandakke_man_is_packaged_path "$cmd"; then
+      cmd=${cmd:t}
+    else
+      return 1
+    fi
+  fi
+  reply=("$cmd")
+}
+
+_nandakke_man_strip_overstrike() {
+  emulate -L zsh
+  local s=$1 out='' ch next i=1 len=${#1}
+  while (( i <= len )); do
+    ch=${s[i]}
+    if [[ $ch == $'\b' ]]; then
+      next=${s[i+1]}
+      if [[ -n $next ]]; then
+        if [[ $out == *"$next" && ${out[-1]} == "$next" ]]; then
+          :
+        elif [[ ${out[-1]} == '_' ]]; then
+          out=${out%?}${next}
+        else
+          out+=$next
+        fi
+        (( i += 2 ))
+        continue
+      fi
+      (( i++ ))
+      continue
+    fi
+    out+=$ch
+    (( i++ ))
+  done
+  reply=("$out")
+}
+
 nandakke_man_command_path() {
   emulate -L zsh
   local cmd_path
@@ -20,18 +61,27 @@ nandakke_man_command_path() {
 nandakke_man_get_page() {
   emulate -L zsh
   local name=$1 page
-  [[ -n $name ]] || return 1
+  [[ -n $name && $name != -* ]] || return 1
   page=$(unset MAN_KEEP_FORMATTING; man "$name" 2>/dev/null) || return 1
+  _nandakke_man_strip_overstrike "$page"
+  page=$reply[1]
   [[ -n $page ]] || return 1
   reply=("$page")
 }
 
 nandakke_man_get_help() {
   emulate -L zsh
-  local cmd=$1 cmd_path out
-  nandakke_man_command_path "$cmd" || return 1
-  cmd_path=$reply[1]
-  nandakke_man_is_packaged_path "$cmd_path" || return 1
+  local cmd=$1 orig=${2:-} cmd_path out
+  nandakke_man_target "$cmd" || return 1
+  cmd=$reply[1]
+  if [[ -n $orig && $orig == /* ]] && nandakke_man_is_packaged_path "$orig"; then
+    [[ -f $orig && -x $orig ]] || return 1
+    cmd_path=$orig
+  else
+    nandakke_man_command_path "$cmd" || return 1
+    cmd_path=$reply[1]
+    nandakke_man_is_packaged_path "$cmd_path" || return 1
+  fi
   # ZLE の中で動くため、標準入力を読むコマンドや止まるコマンドで端末を奪われないようにする
   if (( ${+commands[timeout]} )); then
     out=$(timeout 3 "$cmd_path" --help </dev/null 2>/dev/null)
@@ -44,7 +94,12 @@ nandakke_man_get_help() {
 
 nandakke_man_resolve() {
   emulate -L zsh
-  local cmd=$1 sub=${2:-} page
+  local raw_cmd=$1 cmd=$1 sub=${2:-} page
+  if ! nandakke_man_target "$cmd"; then
+    reply=('AI だけ' '' '')
+    return 0
+  fi
+  cmd=$reply[1]
   if [[ -n $sub ]] && nandakke_man_get_page "${cmd}-${sub}"; then
     page=$reply[1]
     reply=(man "${cmd}-${sub}" "$page")
@@ -55,7 +110,7 @@ nandakke_man_resolve() {
     reply=(man "$cmd" "$page")
     return 0
   fi
-  if nandakke_man_get_help "$cmd"; then
+  if nandakke_man_get_help "$cmd" "$raw_cmd"; then
     page=$reply[1]
     reply=('--help' "${cmd} --help" "$page")
     return 0
