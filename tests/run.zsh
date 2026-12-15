@@ -1026,6 +1026,11 @@ nandakke_render_rewrite_lines rewrite 'grep -rn foo .' 'grep -n foo **/*.ts' '�
 assert_eq "rewrite diff plain text" "${reply[1]}" '書き換え  grep -rn -n foo . **/*.ts'
 assert_eq "rewrite explanation indented" "${reply[2]}" '    説明です。'
 assert_eq "rewrite hint" "${reply[3]}" 'Enter で実行 / Ctrl+_ で戻す'
+nandakke_mask_begin; nandakke_mask_text 'echo ghp_DemoToken1234567890abcdEF https://x.com/a'
+assert_eq "mask token not treated as secret name" "${reply[1]}" 'echo <伏せ1:トークン> https://x.com/a'
+# widget では呼び出し側に command という変数がある
+() { local command='grep -rn TODO .'; nandakke_render_rewrite_lines rewrite "$command" 'grep -n TODO .' '説明です。' command 1 } 2>/dev/null
+assert_eq "rewrite header with caller command var" "${reply[1]}" '書き換え  grep -rn -n TODO .'
 NO_COLOR='' NANDAKKE_COLOR=always
 nandakke_render_rewrite_lines rewrite 'grep -rn foo .' 'grep -n foo **/*.ts' '説明です。' command 1
 if [[ ${reply[1]} == *$'\e[9m\e[31m-rn\e[0m'* && ${reply[1]} == *$'\e[32m-n\e[0m'* && ${reply[1]} == *$'\e[9m\e[31m.\e[0m'* && ${reply[1]} == *$'\e[32m**/*.ts\e[0m'* ]]; then

@@ -750,7 +750,7 @@ nandakke_render_rewrite_lines() {
   nandakke_trim_blank_edges "$reply[1]"
   explanation=$reply[1]
   local -i cols=${COLUMNS:-80}
-  if (( kind == command )); then
+  if [[ $kind == command ]]; then
     if [[ $mode == generate ]]; then
       _nandakke_underline_restored "$new_command"
       header="生成  $reply[1]"

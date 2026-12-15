@@ -2,7 +2,7 @@ typeset -ga _nandakke_mask_values
 typeset -ga _nandakke_mask_markers
 typeset -gi NANDAKKE_MASK_COUNT=0
 
-typeset -g NANDAKKE_MASK_PROMPT_NOTE=" <伏せ1:${_nandakke_mask_labels[password]}> のような目印は、秘密の値を伏せたものです。目印は書き換えずそのまま使い、目印の値の役割 (例: ${_nandakke_mask_labels[password]}として渡す) を解説に書いてください。"
+typeset -g NANDAKKE_MASK_PROMPT_NOTE=" <伏せ1:${_nandakke_mask_labels[password]}> のような目印は、秘密の値を伏せたものです。目印は書き換えずそのまま使い、目印の値の役割 (例: ${_nandakke_mask_labels[password]}として渡す) を解説に書いてください。目印を指すときは目印をそのまま書き、「伏せ1の値」のように番号だけで指さないでください。"
 
 nandakke_mask_begin() {
   emulate -L zsh
@@ -249,7 +249,8 @@ nandakke_mask_text() {
       continue
     fi
     # aws configure set aws_secret_access_key xxx のように、区切りを含む秘密の名前の直後に置かれた値
-    if (( i > 1 )) && [[ ${(Q)tokens[i-1]} == [A-Za-z0-9]*[_-]* && $body != -* && -n $body ]] \
+    # 直前の語が伏せた値そのもの (ghp_...Token... など) のときは名前とみなさない
+    if (( i > 1 )) && [[ ${newtok[i-1]} == "${tokens[i-1]}" && ${(Q)tokens[i-1]} == [A-Za-z0-9]*[_-]* && $body != -* && -n $body ]] \
       && _nandakke_mask_is_secret_name "${(Q)tokens[i-1]}"; then
       _nandakke_mask_wrap_value "$raw" "$_nandakke_mask_labels[token]"
       newtok[i]=$reply[1]

@@ -10,6 +10,20 @@
 | Alt+H | カーソル位置のオプションの man を開く | `grep -rn foo` の `-n` の上で押すと `man grep` の `-n` から開く。`q` で戻る |
 | Enter | `# 希望` でコマンドを書き換える・生成する | `grep -r foo # .ts だけ、行番号も` で Enter |
 
+**Alt+E で解説**
+
+![tar -xzf backup.tgz -C /tmp を Alt+E で解説する様子](docs/explain.gif)
+
+**`# 希望` + Enter で書き換え**
+
+![grep -rn TODO . # .ts だけ を Enter で書き換える様子](docs/rewrite.gif)
+
+**Alt+H で man を開く**
+
+![tar の -x の上で Alt+H を押し、man の -x の説明から開く様子](docs/man.gif)
+
+<sub>claude を待つ間は 4 倍速。録画は `python3 scripts/record-demo.py` で作り直せます (GIF 化に agg を使います)。</sub>
+
 `# 希望` の使い方:
 
 - コマンドがあるときは、希望どおりに書き換えて入力欄に置く。書き換え後にもう一度 `#` を付けて重ねて直せる。

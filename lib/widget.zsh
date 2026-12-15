@@ -39,13 +39,14 @@ nandakke-man() {
   nandakke_man_resolve "$cmd" "$sub"
   local src=$reply[1] name=$reply[2] text=$reply[3]
   case $src in
+    # pager は代替画面で開くので、閉じたら入力行をその場で描き直す (zle -I だと入力行が2行残る)
     man)
-      zle -I
       nandakke_man_open_page "$name" "$text" "$pattern"
+      zle reset-prompt
       ;;
     --help)
-      zle -I
       nandakke_man_open_text "$text" "$pattern"
+      zle reset-prompt
       ;;
     *)
       zle -I
