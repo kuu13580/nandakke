@@ -1,30 +1,24 @@
 # nandakke
 
-打つ前に zsh のコマンドを理解し、軽く直せるツールです。入力中のコマンドと man の内容を claude CLI に渡して、日本語の解説と書き換えを行います。
+> *なんだっけ* — 「これ何だっけ？」をその場で。
+
+手順書から貼ったコマンド。`-fsSL` って何？ `-xzf` で上書きされない？ **nandakke は実行する前に、入力欄のまま答えます。** 言葉で頼めば、その行を書き換えます。
 
 ## できること
 
-| 操作 | 機能 | 例 |
-| --- | --- | --- |
-| Alt+E | 入力中のコマンドを部分ごとに解説する | `grep -rn foo` で押す。カーソルが `-r` の上なら `-r` だけを詳しく解説する |
-| Alt+H | カーソル位置のオプションの man を開く | `grep -rn foo` の `-n` の上で押すと `man grep` の `-n` から開く。`q` で戻る |
-| Enter | `# 希望` でコマンドを書き換える・生成する | `grep -r foo # .ts だけ、行番号も` で Enter |
+### 解説 — `Alt+E`
 
-**Alt+E で解説**
+![tar -xzf backup.tgz -C /tmp を Alt+E で解説](docs/explain.gif)
 
-![tar -xzf backup.tgz -C /tmp を Alt+E で解説する様子](docs/explain.gif)
+行の部分ごとに1項目ずつ。カーソルをオプションに置けば、そのオプションだけを詳しく。
 
-**`# 希望` + Enter で書き換え**
+### 書き換え — `# 希望` + `Enter`
 
-![grep -rn TODO . # .ts だけ を Enter で書き換える様子](docs/rewrite.gif)
+![grep -rn TODO . # .ts だけ を --include で書き換え](docs/rewrite.gif)
 
-**Alt+H で man を開く**
+やりたいことをコメントで書いて Enter。語ごとの差分付きで入力欄が置き換わり、もう一度 Enter するまで実行しません。`Ctrl+_` で戻せます。
 
-![tar の -x の上で Alt+H を押し、man の -x の説明から開く様子](docs/man.gif)
-
-<sub>claude を待つ間は 4 倍速。録画は `python3 scripts/record-demo.py` で作り直せます (GIF 化に agg を使います)。</sub>
-
-`# 希望` の使い方:
+<details><summary>書き換えの細かい動き</summary>
 
 - コマンドがあるときは、希望どおりに書き換えて入力欄に置く。書き換え後にもう一度 `#` を付けて重ねて直せる。
 - `# ls を詳しく` のように希望だけのときは、コマンドを生成する。
@@ -33,22 +27,55 @@
 - 手で打ったコメントを付けたまま実行したいときは Ctrl+J を使う。`cmd # メモ` をコメント付きで実行できるのは `setopt interactivecomments` のときだけで、nandakke 自身はこの設定を変えない。
 - 次の行は書き換えず、通常の Enter で実行する: 貼り付けたコメント / 履歴 (↑・Ctrl+R) から戻した行で、行全体が履歴と一致するもの / `\` 改行やヒアドキュメントの続きの行
 
-## 必要なもの
+</details>
 
-- zsh
-- claude CLI (ログイン済み。既定のモデルは haiku)
-- man
-- less
+### man へ直行 — `Alt+H`
+
+![-x の上で Alt+H を押し man tar の -x から開く](docs/man.gif)
+
+カーソル位置のオプションの説明から `man` を開きます。AI は使いません。
+
+## しくみ
+
+```mermaid
+flowchart LR
+  A[ZLE の入力] --> B[字句解析 + alias 展開]
+  B --> C[秘密を伏せる]
+  B --> D[全コマンドの<br/>man を集める]
+  C --> E["claude -p --model haiku<br/>ツールなし · セッションなし"]
+  D --> E
+  E --> F[手元で秘密を戻す]
+  F --> G[表示]
+```
+
+- パイプラインの全コマンドの man を標準入力で渡します。手元の man なので、Web の解説と違い *入っている版の* `tar` に合います
+- `claude` はツール・MCP・設定を無効にして起動し、nandakke が渡したものしか読めません
+- 自作スクリプト (`./deploy.sh`) は `--help` のためにも実行せず、中身も送りません
+
+## プライバシー
+
+秘密らしい値は `<伏せ1:トークン>` のような目印に置き換えてから送り、書き換え後のコマンドと解説の両方で手元で戻します。判定は位置 (`--token X`・`-u user:pass`・`Authorization:`)・形 (`ghp_`・`AKIA`・`sk-`・JWT など)・ランダムさ (16 文字以上の英大小・数字混在) の3層。エラーログにはコマンドも値も書きません。 規則の一覧は [マスキングの規則](#マスキングの規則)。
+
+## 似たツールとの違い
+
+| | 対象 | 根拠 | 入力行の扱い |
+| --- | --- | --- | --- |
+| thefuck | 直前に失敗したコマンド | ルール | 実行後に直す |
+| explainshell | Web のフォーム | Ubuntu の man | — |
+| zsh-ai / Warp の `#` | 説明文 | モデルの知識 | 新しく生成 |
+| **nandakke** | **入力中の行** | **手元の man** | **差分で書き換え** |
 
 ## 導入
 
-リポジトリを clone するか、GitHub の Releases から取得して展開し、`.zshrc` に `source` 行を書きます。setup コマンドはなく、`.zshrc` は自動では変更しません。
+必要なもの: zsh (5.9 で確認)、`claude` CLI (ログイン済み。既定のモデルは `haiku`)、`man`、`less`。ほかの依存はありません。
+
+リポジトリを clone するか GitHub の Releases から取得して展開し、`.zshrc` に `source` 行を書きます。`.zshrc` は nandakke からは変更しません。
 
 ```zsh
 source /path/to/nandakke/nandakke.zsh
 ```
 
-## キーと変え方
+## キー
 
 既定の割り当て:
 
@@ -70,7 +97,7 @@ bindkey '^M' nandakke-rewrite
 
 Enter に別の widget が割り当てられている場合は、`#` の対象外のときに元の widget を呼びます (`NANDAKKE_ENTER_FALLBACK` に自動で入ります)。
 
-## 設定できる環境変数
+## 設定
 
 | 変数 | 既定値 | 内容 |
 | --- | --- | --- |
@@ -89,7 +116,7 @@ Enter に別の widget が割り当てられている場合は、`#` の対象�
 | `NANDAKKE_VERBOSE` | `0` | `1` でトークン数の入力・出力の内訳も出す |
 | `NANDAKKE_NO_DEFAULT_KEYS` | `0` | `1` で既定のキー割り当てをしない |
 
-## 秘密のマスキング
+## マスキングの規則
 
 AI に送る前に、入力されたコマンド・alias 展開後・希望の中の秘密らしい値を `<伏せ1:パスワード>` のような目印に置き換えます。返ってきた書き換え後のコマンドと解説の両方で、目印を元の値に戻します。同じ値には同じ目印を使います。
 
@@ -117,11 +144,18 @@ AI に送る前に、入力されたコマンド・alias 展開後・希望の�
 
 解説の下には伏せた値の件数を表示します (`NANDAKKE_META=plain` では `伏せて送った値: n 件`。0 件のときは表示しません)。エラーログにはコマンドや元の値は書きません。失敗したときは原因とログの場所 (`~/.cache/nandakke/last-error.log`) を表示します。
 
-## トークン量と待ち時間の目安
+## コスト
 
 - 待ち時間: 4.5〜7.5 秒程度。ほぼ claude CLI の起動時間で決まります。
 - トークン数 (実測): `grep` 約 1.1 万 / `git-log` 約 3.9 万 / `curl` 約 8.2 万。
 - パイプラインの見積もり: `ps aux | grep | awk` 約 4.9 万 / `curl | jq` 約 12.7 万。
+
+## 開発
+
+```zsh
+zsh tests/run.zsh                 # 単体 + pty テスト (偽の claude を使う)
+python3 scripts/record-demo.py    # docs/*.gif を録り直す (GIF 化に agg が必要)
+```
 
 ## 対象外
 
