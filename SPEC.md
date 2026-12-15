@@ -52,7 +52,7 @@
 AI に送る前に秘密らしい値を目印に置き換え、結果を受け取ったら手元で元に戻す。
 
 - 伏せるもの (3つを組み合わせる)
-  - 位置 (長さ・ランダムさに関係なく): `--password` `--token` `--api-key` `--secret` の値 / `-u user:pass` と URL の `user:pass@` の pass / `Authorization:` などの認証ヘッダーの値 / 名前に PASS・TOKEN・SECRET・KEY を含む変数への代入 / `-p` の値 (mysql・sshpass など `-p` がパスワードのコマンドだけ)
+  - 位置 (長さ・ランダムさに関係なく): `--password` `--token` `--api-key` `--secret` の値 / `-u user:pass` と URL の `user:pass@` の pass / `Authorization:` などの認証ヘッダーの値 / 名前に PASS・TOKEN・SECRET・KEY を含む変数への代入 / 語の途中にある秘密の名前の `name=value` (`--from-literal=password=xxx`・URL の `?api_key=xxx`) / 区切りを含む秘密の名前の直後の値 (`aws_secret_access_key xxx`) / `-p` の値 (mysql・sshpass など `-p` がパスワードのコマンドだけ)
   - 形: `ghp_`・`AKIA`・`sk-`・`eyJ` (JWT) などで始まるトークン
   - ランダムっぽさ: 16 文字以上で英大文字・英小文字・数字が混ざるもの。パス・拡張子付きの名前・バージョン・git の ref は除く
 - 目印は種類付き (例: `<伏せ1:パスワード>`)。システムプロンプトで、目印の値の役割を解説に書かせる
