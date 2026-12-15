@@ -1068,7 +1068,7 @@ _nandakke_mask_values=()
 _nandakke_mask_markers=()
 
 # README の interactivecomments
-readme=$(<"$root/README.md")
+readme=$(<"$root/README.ja.md")
 if [[ $readme == *interactivecomments* && $readme == *'設定を変えない'* ]]; then
   pass "README mentions interactivecomments"
 else

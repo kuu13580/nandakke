@@ -1,91 +1,94 @@
 # nandakke
 
-> *なんだっけ* — 「これ何だっけ？」をその場で。
+English | [日本語](README.ja.md)
 
-手順書から貼ったコマンド。`-fsSL` って何？ `-xzf` で上書きされない？ **nandakke は実行する前に、入力欄のまま答えます。** 言葉で頼めば、その行を書き換えます。
+> *nandakke* (なんだっけ) — Japanese for "wait, what was that again?"
 
-## できること
+You pasted a command from a runbook. What does `-fsSL` do? Is `-xzf` going to overwrite anything? **nandakke answers inside your prompt, before you run it**, and rewrites the line when you ask in plain words.
 
-### 解説 — `Alt+E`
+> [!NOTE]
+> Explanations and rewrite notes are written in Japanese for now.
 
-![tar -xzf backup.tgz -C /tmp を Alt+E で解説](docs/explain.gif)
+## Features
 
-行の部分ごとに1項目ずつ。カーソルをオプションに置けば、そのオプションだけを詳しく。
+### Explain — `Alt+E`
 
-### 書き換え — `# 希望` + `Enter`
+![Alt+E explains tar -xzf backup.tgz -C /tmp](docs/explain.gif)
 
-![grep -rn TODO . # .ts だけ を --include で書き換え](docs/rewrite.gif)
+Every part of the line, one entry each. Put the cursor on an option to explain only that option.
 
-やりたいことをコメントで書いて Enter。語ごとの差分付きで入力欄が置き換わり、もう一度 Enter するまで実行しません。`Ctrl+_` で戻せます。
+### Rewrite — `# wish` + `Enter`
 
-<details><summary>書き換えの細かい動き</summary>
+![grep -rn TODO . # .ts only, rewritten with --include](docs/rewrite.gif)
 
-- コマンドがあるときは、希望どおりに書き換えて入力欄に置く。書き換え後にもう一度 `#` を付けて重ねて直せる。
-- `# ls を詳しく` のように希望だけのときは、コマンドを生成する。
-- 書き換えたコマンドは実行しない。実行するにはもう一度 Enter を押す。
-- Ctrl+_ で書き換える前に戻せる。Ctrl+C で AI を待つのをやめられる。
-- 手で打ったコメントを付けたまま実行したいときは Ctrl+J を使う。`cmd # メモ` をコメント付きで実行できるのは `setopt interactivecomments` のときだけで、nandakke 自身はこの設定を変えない。
-- 次の行は書き換えず、通常の Enter で実行する: 貼り付けたコメント / 履歴 (↑・Ctrl+R) から戻した行で、行全体が履歴と一致するもの / `\` 改行やヒアドキュメントの続きの行
+Append a comment describing what you want. The new command replaces the line with a word-level diff; nothing runs until you press Enter again. `Ctrl+_` undoes it.
+
+<details><summary>Rewrite details</summary>
+
+- With a command, the line is rewritten to match the wish. Add another `# …` to refine it again.
+- With only a wish (`# list files by size`), a command is generated.
+- Rewritten commands are never run automatically. Press Enter again to run.
+- `Ctrl+_` restores the line before the rewrite. `Ctrl+C` cancels the request.
+- Use `Ctrl+J` to run a line with a typed comment as-is. Running `cmd # note` needs `setopt interactivecomments`; nandakke does not change that option.
+- Enter behaves normally for pasted comments, lines recalled unchanged from history (↑, Ctrl+R), and continuation lines (`\`, heredocs).
 
 </details>
 
-### man へ直行 — `Alt+H`
+### Jump to the man page — `Alt+H`
 
-![-x の上で Alt+H を押し man tar の -x から開く](docs/man.gif)
+![Alt+H on -x opens man tar at -x](docs/man.gif)
 
-カーソル位置のオプションの説明から `man` を開きます。AI は使いません。
+Opens `man` right at the option under the cursor. No AI involved.
 
-## しくみ
+## How it works
 
 ```mermaid
 flowchart LR
-  A[ZLE の入力] --> B[字句解析 + alias 展開]
-  B --> C[秘密を伏せる]
-  B --> D[全コマンドの<br/>man を集める]
-  C --> E["claude -p --model haiku<br/>ツールなし · セッションなし"]
+  A[ZLE buffer] --> B[lex + alias expand]
+  B --> C[mask secrets]
+  B --> D[collect man pages<br/>for every command]
+  C --> E["claude -p --model haiku<br/>no tools · no session"]
   D --> E
-  E --> F[手元で秘密を戻す]
-  F --> G[表示]
+  E --> F[restore secrets locally]
+  F --> G[render]
 ```
 
-- パイプラインの全コマンドの man を標準入力で渡します。手元の man なので、Web の解説と違い *入っている版の* `tar` に合います
-- `claude` はツール・MCP・設定を無効にして起動し、nandakke が渡したものしか読めません
-- 自作スクリプト (`./deploy.sh`) は `--help` のためにも実行せず、中身も送りません
+- The man pages of every command in the pipeline go over stdin. Local pages mean the answer matches *your* `tar`, not the one on a website.
+- `claude` runs with tools, MCP and settings disabled; it can only read what nandakke sends.
+- Your own scripts (`./deploy.sh`) are never executed for `--help`, and their contents are never sent.
 
-## プライバシー
+## Privacy
 
-秘密らしい値は `<伏せ1:トークン>` のような目印に置き換えてから送り、書き換え後のコマンドと解説の両方で手元で戻します。判定は位置 (`--token X`・`-u user:pass`・`Authorization:`)・形 (`ghp_`・`AKIA`・`sk-`・JWT など)・ランダムさ (16 文字以上の英大小・数字混在) の3層。エラーログにはコマンドも値も書きません。 規則の一覧は [マスキングの規則](#マスキングの規則)。
+Values that look like secrets become markers like `<伏せ1:トークン>` before the request, and are restored locally in both the new command and the explanation. Detection uses position (`--token X`, `-u user:pass`, `Authorization:`), shape (`ghp_`, `AKIA`, `sk-`, JWT …) and randomness (16+ characters mixing upper, lower and digits). The error log never contains the command or its values. See [Secret masking](#secret-masking) for the full rules.
 
-## 似たツールとの違い
+## Compared to
 
-| | 対象 | 根拠 | 入力行の扱い |
+| | Works on | Grounded in | Your line |
 | --- | --- | --- | --- |
-| thefuck | 直前に失敗したコマンド | ルール | 実行後に直す |
-| explainshell | Web のフォーム | Ubuntu の man | — |
-| zsh-ai / Warp の `#` | 説明文 | モデルの知識 | 新しく生成 |
-| **nandakke** | **入力中の行** | **手元の man** | **差分で書き換え** |
+| thefuck | the last failed command | rules | fixed after it ran |
+| explainshell | a web form | Ubuntu man pages | — |
+| zsh-ai / Warp `#` | a description | the model only | replaced by a new command |
+| **nandakke** | **the line you're typing** | **your man pages** | **rewritten with a diff** |
 
-## 導入
+## Install
 
-必要なもの: zsh (5.9 で確認)、`claude` CLI (ログイン済み。既定のモデルは `haiku`)、`man`、`less`。ほかの依存はありません。
+Requires zsh (tested on 5.9), the `claude` CLI (logged in; `haiku` by default), `man` and `less`. No other dependencies.
 
-リポジトリを clone するか GitHub の Releases から取得して展開し、`.zshrc` に `source` 行を書きます。`.zshrc` は nandakke からは変更しません。
+Clone the repository or download a release, then add one line to `.zshrc`. nandakke never edits `.zshrc` itself.
 
 ```zsh
 source /path/to/nandakke/nandakke.zsh
 ```
 
-## キー
+## Keys
 
-既定の割り当て:
-
-| キー | widget | 機能 |
+| Key | Widget | Action |
 | --- | --- | --- |
-| Alt+E (`^[e`) | `nandakke-explain` | 解説 |
-| Alt+H (`^[h`) / Alt+Shift+H (`^[H`) | `nandakke-man` | man を開く |
-| Enter (`^M`) | `nandakke-rewrite` | `#` による書き換え・生成 |
+| Alt+E (`^[e`) | `nandakke-explain` | Explain |
+| Alt+H (`^[h`) / Alt+Shift+H (`^[H`) | `nandakke-man` | Open man (replaces `run-help`) |
+| Enter (`^M`) | `nandakke-rewrite` | Rewrite / generate with `#` |
 
-既定の割り当てを止めて好きなキーに割り当てるときは、`NANDAKKE_NO_DEFAULT_KEYS=1` を設定してから `source` します。
+To choose your own keys, set `NANDAKKE_NO_DEFAULT_KEYS=1` before `source`:
 
 ```zsh
 export NANDAKKE_NO_DEFAULT_KEYS=1
@@ -95,70 +98,69 @@ bindkey '^[h' nandakke-man
 bindkey '^M' nandakke-rewrite
 ```
 
-Enter に別の widget が割り当てられている場合は、`#` の対象外のときに元の widget を呼びます (`NANDAKKE_ENTER_FALLBACK` に自動で入ります)。
+If Enter was already bound to another widget, nandakke calls it whenever the line has no `#` wish (stored in `NANDAKKE_ENTER_FALLBACK`).
 
-## 設定
+## Configuration
 
-| 変数 | 既定値 | 内容 |
+| Variable | Default | Description |
 | --- | --- | --- |
-| `NANDAKKE_MODEL` | `haiku` | claude CLI に渡すモデル |
-| `NANDAKKE_CLAUDE_BIN` | `claude` | claude CLI の実行ファイル |
-| `NANDAKKE_CACHE_DIR` | `${XDG_CACHE_HOME:-$HOME/.cache}/nandakke` | エラーログ (`last-error.log`) の置き場所 |
-| `NANDAKKE_MAX_MAN_CHARS` | `500000` | AI に渡す man の合計文字数の上限 (haiku の入力上限に収まる目安。curl の man 約 28 万文字で約 8.2 万トークン) |
-| `NANDAKKE_PACKAGED_DIRS` | `/bin /usr/bin /sbin /usr/sbin` | `--help` を実行してよいコマンドのディレクトリ |
-| `NANDAKKE_SUBCOMMAND_COMMANDS` | `git docker podman systemctl journalctl kubectl helm cargo npm yarn pnpm gh rustup` | `cmd-sub` の man を先に探すコマンド |
-| `NANDAKKE_ENTER_SUPPRESS_SECONDS` | `0.3` | 書き換え直後の Enter を捨てる秒数 |
-| `NANDAKKE_TIMEOUT` | `60` | claude の応答を待つ秒数 |
-| `NANDAKKE_STYLE` | `stack` | 解説の形: `stack` / `table` / `number` / `plain` |
-| `NANDAKKE_META` | `badge` | 出所・トークン数・秒数・伏せた数の形: `badge` / `line` / `plain` / `off` |
-| `NANDAKKE_PROGRESS` | `spinner` | 待ち中の表示: `spinner` / `off` |
-| `NANDAKKE_COLOR` | `auto` | 色: `auto` / `always` / `never`。`NO_COLOR` が空でなければ色なし |
-| `NANDAKKE_VERBOSE` | `0` | `1` でトークン数の入力・出力の内訳も出す |
-| `NANDAKKE_NO_DEFAULT_KEYS` | `0` | `1` で既定のキー割り当てをしない |
+| `NANDAKKE_MODEL` | `haiku` | Model passed to the `claude` CLI |
+| `NANDAKKE_CLAUDE_BIN` | `claude` | `claude` CLI executable |
+| `NANDAKKE_TIMEOUT` | `60` | Seconds to wait for `claude` |
+| `NANDAKKE_STYLE` | `stack` | Explanation layout: `stack` / `table` / `number` / `plain` |
+| `NANDAKKE_META` | `badge` | Sources, tokens, time and masked count: `badge` / `line` / `plain` / `off` |
+| `NANDAKKE_PROGRESS` | `spinner` | While waiting: `spinner` / `off` |
+| `NANDAKKE_COLOR` | `auto` | `auto` / `always` / `never`. No color when `NO_COLOR` is set |
+| `NANDAKKE_VERBOSE` | `0` | `1` adds the input/output token split |
+| `NANDAKKE_MAX_MAN_CHARS` | `500000` | Total man text per request (fits `haiku`; curl's man is ~280k chars ≈ 82k tokens) |
+| `NANDAKKE_PACKAGED_DIRS` | `/bin /usr/bin /sbin /usr/sbin` | Where `--help` may be executed |
+| `NANDAKKE_SUBCOMMAND_COMMANDS` | `git docker podman systemctl journalctl kubectl helm cargo npm yarn pnpm gh rustup` | Look up `cmd-sub` man pages first |
+| `NANDAKKE_ENTER_SUPPRESS_SECONDS` | `0.3` | Ignore Enter for this long after a rewrite |
+| `NANDAKKE_CACHE_DIR` | `${XDG_CACHE_HOME:-$HOME/.cache}/nandakke` | Location of `last-error.log` |
+| `NANDAKKE_NO_DEFAULT_KEYS` | `0` | `1` to skip the default key bindings |
 
-## マスキングの規則
+## Secret masking
 
-AI に送る前に、入力されたコマンド・alias 展開後・希望の中の秘密らしい値を `<伏せ1:パスワード>` のような目印に置き換えます。返ってきた書き換え後のコマンドと解説の両方で、目印を元の値に戻します。同じ値には同じ目印を使います。
+Before sending, secret-looking values in the command, its alias expansion and the wish are replaced with markers. The same value always gets the same marker. Masked:
 
-伏せるもの:
+- Values of `--password` `--token` `--api-key` `--secret`
+- The password in `-u user:pass` and `https://user:pass@host`
+- Values of auth headers such as `Authorization:`
+- Assignments to names containing `PASS` `TOKEN` `SECRET` `KEY`
+- `name=value` with a secret name inside a word, such as `--from-literal=password=xxx` or `?api_key=xxx`
+- A value right after a secret name containing `_` or `-`, such as `aws_secret_access_key xxx`
+- `mysql -pxxx` (only when attached; `mydb` in `-p mydb` is not masked) and `sshpass -p`
+- `redis-cli -a` and `docker login -p`
+- Tokens starting with `ghp_` `AKIA` `sk-` `eyJ` `xoxb-` `glpat-` `sk_live_` `npm_` and similar, including `https://<token>@github.com`
+- 16+ characters mixing upper, lower and digits (paths, file names with extensions, versions and git refs excluded)
+- 40-digit git hashes
+- The same value elsewhere on the line, and inside `sh -c "…"`, `$(…)` and trailing comments
 
-- `--password` `--token` `--api-key` `--secret` の値
-- `-u user:pass` や `https://user:pass@host` のパスワード部分
-- `Authorization:` などの認証ヘッダーの値
-- 名前に `PASS` `TOKEN` `SECRET` `KEY` を含む変数への代入
-- `--from-literal=password=xxx` や URL の `?api_key=xxx` のように、語の途中にある秘密の名前の `name=value`
-- `aws_secret_access_key xxx` のように、区切り (`_` `-`) を含む秘密の名前の直後に置いた値
-- mysql 系の `-pxxx` (続けて書いた値だけ。`-p mydb` の `mydb` は伏せない) と `sshpass -p` の値
-- `ghp_` `AKIA` `sk-` `eyJ` `xoxb-` `glpat-` `sk_live_` `npm_` などで始まるトークン (`https://<トークン>@github.com` の形も含む)
-- `redis-cli -a`・`docker login -p` の値
-- 16 文字以上で英大文字・英小文字・数字が混ざる値 (パス・拡張子付きの名前・バージョン・git の ref は除く)
-- 40 桁の git ハッシュ
-- 同じ値が別の位置にも出てくる場合はそこも伏せる。引用符の中のコマンド (`sh -c "..."`)・`$(...)`・行末のコメントの中も同じ規則で伏せる
+Not masked:
 
-伏せられないもの:
+- Secrets that match none of the above, such as a short standalone password or values in free text
+- man and `--help` output, which is sent as-is. Scripts given by path (`./deploy.sh`) are explained from model knowledge only; their contents are not sent
 
-- 上のパターンに当てはまらない秘密。短いパスワードを単独で書いた場合や、自由な文章の中の値など。
-- man や `--help` の内容は伏せずにそのまま送ります。`./deploy.sh` のようにパスで指定した自作スクリプトは、man も `--help` も使わず AI の知識だけで解説します (中身は送りません)。
+If the rewritten command contains an unknown or broken marker, the line is left unchanged and the reason is shown. Errors are written to `~/.cache/nandakke/last-error.log` without the command or values.
 
-書き換え後のコマンドに知らない目印や壊れた目印が残ったときは、書き換えずに理由を表示します。希望で不要になった目印がコマンドから消えるのは問題ありません。
+## Cost
 
-解説の下には伏せた値の件数を表示します (`NANDAKKE_META=plain` では `伏せて送った値: n 件`。0 件のときは表示しません)。エラーログにはコマンドや元の値は書きません。失敗したときは原因とログの場所 (`~/.cache/nandakke/last-error.log`) を表示します。
+- Wait: about 4.5–7.5 s, mostly `claude` CLI start-up
+- Tokens (measured): `grep` ≈ 11k, `git log` ≈ 39k, `curl` ≈ 82k, `curl | jq` ≈ 130k
 
-## コスト
-
-- 待ち時間: 4.5〜7.5 秒程度。ほぼ claude CLI の起動時間で決まります。
-- トークン数 (実測): `grep` 約 1.1 万 / `git-log` 約 3.9 万 / `curl` 約 8.2 万。
-- パイプラインの見積もり: `ps aux | grep | awk` 約 4.9 万 / `curl | jq` 約 12.7 万。
-
-## 開発
+## Development
 
 ```zsh
-zsh tests/run.zsh                 # 単体 + pty テスト (偽の claude を使う)
-python3 scripts/record-demo.py    # docs/*.gif を録り直す (GIF 化に agg が必要)
+zsh tests/run.zsh                 # unit + pty tests with a fake claude
+python3 scripts/record-demo.py    # re-record docs/*.gif (agg is needed for GIFs)
 ```
 
-## 対象外
+## Non-goals
 
-- 複数のコマンドを順に実行して調べる機能 (AI が自分で調べる、1 手ずつ進める、など)
-- 「どう戻せばよいか」のような問題解決の手順を示す機能 (Claude との対話や自分で調べる)
-- AI が作ったコマンドの自動実行
+- Agents that run several commands to investigate
+- Step-by-step troubleshooting advice
+- Running generated commands automatically
+
+## License
+
+[MIT](LICENSE)
