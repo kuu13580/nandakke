@@ -21,7 +21,7 @@ nandakke_man_get_page() {
   emulate -L zsh
   local name=$1 page
   [[ -n $name ]] || return 1
-  page=$(man "$name" 2>/dev/null) || return 1
+  page=$(unset MAN_KEEP_FORMATTING; man "$name" 2>/dev/null) || return 1
   [[ -n $page ]] || return 1
   reply=("$page")
 }

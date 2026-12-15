@@ -16,6 +16,44 @@ nandakke-explain() {
   return 0
 }
 
+nandakke-man() {
+  emulate -L zsh
+  local buf=$BUFFER cursor=$CURSOR
+  [[ -n ${buf//[[:space:]]/} ]] || return 0
+  nandakke_lex_command_at_cursor "$buf" "$cursor" || return 0
+  local rec=$reply[1] cmd sub='' label pattern='' opt
+  if [[ $rec == *$'\t'* ]]; then
+    cmd=${rec%%$'\t'*}
+    sub=${rec#*$'\t'}
+  else
+    cmd=$rec
+  fi
+  label=$cmd
+  [[ -n $sub ]] && label="$cmd $sub"
+  if nandakke_man_option_at_cursor "$buf" "$cursor"; then
+    opt=$reply[1]
+    nandakke_man_option_search_pattern "$opt"
+    pattern=$reply[1]
+  fi
+  nandakke_man_resolve "$cmd" "$sub"
+  local src=$reply[1] name=$reply[2] text=$reply[3]
+  case $src in
+    man)
+      zle -I
+      nandakke_man_open_page "$name" "$text" "$pattern"
+      ;;
+    --help)
+      zle -I
+      nandakke_man_open_text "$text" "$pattern"
+      ;;
+    *)
+      zle -I
+      print -r -- "nandakke: ${label} の man も --help も見つかりません"
+      ;;
+  esac
+  return 0
+}
+
 nandakke-rewrite() {
   emulate -L zsh
   _nandakke_now_seconds

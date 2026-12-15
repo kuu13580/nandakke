@@ -3,6 +3,7 @@ source "$_nandakke_dir/lib/config.zsh"
 source "$_nandakke_dir/lib/lexer.zsh"
 source "$_nandakke_dir/lib/alias.zsh"
 source "$_nandakke_dir/lib/man.zsh"
+source "$_nandakke_dir/lib/man-open.zsh"
 source "$_nandakke_dir/lib/prompt.zsh"
 source "$_nandakke_dir/lib/claude.zsh"
 source "$_nandakke_dir/lib/ai.zsh"
@@ -14,6 +15,7 @@ unset _nandakke_dir
 
 zmodload zsh/zle 2>/dev/null
 zle -N nandakke-explain 2>/dev/null
+zle -N nandakke-man 2>/dev/null
 zle -N nandakke-rewrite 2>/dev/null
 # 既存の bracketed-paste (bracketed-paste-magic や zsh-syntax-highlighting の包み) を残して呼ぶ
 if [[ ${widgets[bracketed-paste]-} == user:* && ${widgets[bracketed-paste]} != user:_nandakke_bracketed_paste ]]; then
@@ -33,6 +35,12 @@ if [[ ${NANDAKKE_NO_DEFAULT_KEYS:-0} != 1 ]]; then
   bindkey -M emacs '^[e' nandakke-explain 2>/dev/null
   bindkey -M viins '^[e' nandakke-explain 2>/dev/null
   bindkey '^[e' nandakke-explain 2>/dev/null
+  bindkey -M emacs '^[h' nandakke-man 2>/dev/null
+  bindkey -M emacs '^[H' nandakke-man 2>/dev/null
+  bindkey -M viins '^[h' nandakke-man 2>/dev/null
+  bindkey -M viins '^[H' nandakke-man 2>/dev/null
+  bindkey '^[h' nandakke-man 2>/dev/null
+  bindkey '^[H' nandakke-man 2>/dev/null
   bindkey -M emacs '^M' nandakke-rewrite 2>/dev/null
   bindkey -M viins '^M' nandakke-rewrite 2>/dev/null
   bindkey '^M' nandakke-rewrite 2>/dev/null

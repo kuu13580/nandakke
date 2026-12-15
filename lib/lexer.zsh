@@ -123,13 +123,140 @@ nandakke_lex_commands() {
   nandakke_lex_commands_from_tokens "${tokens[@]}"
 }
 
+_nandakke_lex_find_literal() {
+  emulate -L zsh
+  local rest=$1 needle=$2 before
+  [[ -n $needle && $rest == *"$needle"* ]] || {
+    reply=(0)
+    return 1
+  }
+  before=${rest%%"$needle"*}
+  reply=( $(( ${#before} + 1 )) )
+}
+
+_nandakke_lex_find_continued() {
+  emulate -L zsh
+  local rest=$1 tok=$2 n=${#rest} m=${#tok} i=1 j k ch
+  while (( i <= n )); do
+    if [[ ${rest[i]} == ${tok[1]} ]]; then
+      j=$(( i + 1 ))
+      k=2
+      while (( k <= m )); do
+        while (( j <= n )) && [[ ${rest[j]} == '\' && ${rest[j+1]} == $'\n' ]]; do
+          (( j += 2 ))
+        done
+        [[ $j -le $n && ${rest[j]} == ${tok[k]} ]] || break
+        (( j++, k++ ))
+      done
+      if (( k > m )); then
+        reply=($i $(( j - 1 )))
+        return 0
+      fi
+    fi
+    (( i++ ))
+  done
+  reply=(0 0)
+  return 1
+}
+
+_nandakke_lex_token_span() {
+  emulate -L zsh
+  local buf=$1 pos=$2 tok=$3 rest idx nl_idx end_idx
+  rest=${buf[$pos,-1]}
+  if [[ $tok == ';' ]]; then
+    _nandakke_lex_find_literal "$rest" ';'
+    idx=$reply[1]
+    _nandakke_lex_find_literal "$rest" $'\n'
+    nl_idx=$reply[1]
+    if (( nl_idx > 0 && (idx == 0 || nl_idx < idx) )); then
+      idx=$nl_idx
+    fi
+    end_idx=$idx
+  else
+    _nandakke_lex_find_literal "$rest" "$tok"
+    idx=$reply[1]
+    if (( idx > 0 )); then
+      end_idx=$(( idx + ${#tok} - 1 ))
+    elif _nandakke_lex_find_continued "$rest" "$tok"; then
+      idx=$reply[1]
+      end_idx=$reply[2]
+    fi
+  fi
+  if (( idx == 0 )); then
+    reply=("$pos" "$(( pos - 1 ))" "$pos")
+    return 1
+  fi
+  local start=$(( pos + idx - 1 ))
+  local end=$(( pos + end_idx - 1 ))
+  reply=("$start" "$end" "$(( end + 1 ))")
+}
+
+nandakke_lex_command_at_cursor() {
+  emulate -L zsh
+  local buf=$1 cursor=$2 cpos
+  (( cursor >= 0 )) || return 1
+  local -a tokens ends
+  tokens=(${(Z+c+)buf})
+  (( ${#tokens} )) || return 1
+  local pos=1 i n tok
+  local -a span
+  for (( i=1; i<=${#tokens}; i++ )); do
+    _nandakke_lex_token_span "$buf" "$pos" "${tokens[i]}"
+    span=("${reply[@]}")
+    ends+=("${span[2]}")
+    pos=${span[3]}
+  done
+  n=${#tokens}
+  local -a seg_first seg_last seg_end
+  local in_seg=0 first=0 last=0
+  for (( i=1; i<=n; i++ )); do
+    if _nandakke_lex_is_separator "${tokens[i]}"; then
+      if (( in_seg )); then
+        seg_first+=($first)
+        seg_last+=($last)
+        seg_end+=("${ends[last]}")
+        in_seg=0
+      fi
+    else
+      if (( ! in_seg )); then
+        first=$i
+        in_seg=1
+      fi
+      last=$i
+    fi
+  done
+  if (( in_seg )); then
+    seg_first+=($first)
+    seg_last+=($last)
+    seg_end+=("${ends[last]}")
+  fi
+  (( ${#seg_first} )) || return 1
+  cpos=$(( cursor + 1 ))
+  local chosen=0 s
+  for (( s=1; s<=${#seg_first}; s++ )); do
+    if (( cpos <= seg_end[s] )); then
+      chosen=$s
+      break
+    fi
+  done
+  (( chosen )) || chosen=${#seg_first}
+  local -a seg_tokens expanded records
+  seg_tokens=("${(@)tokens[${seg_first[chosen]},${seg_last[chosen]}]}")
+  nandakke_alias_expand_tokens "${seg_tokens[@]}"
+  expanded=("${reply[@]}")
+  nandakke_lex_commands_from_tokens "${expanded[@]}"
+  records=("${reply[@]}")
+  (( ${#records} )) || return 1
+  reply=("${records[1]}")
+}
+
 _nandakke_lex_is_word_boundary() {
   [[ $1 == [[:space:]] || $1 == '|' || $1 == '&' || $1 == ';' || $1 == '<' || $1 == '>' || $1 == '(' || $1 == ')' || $1 == '{' || $1 == '}' ]]
 }
 
-nandakke_lex_option_at_cursor() {
+_nandakke_lex_word_at_cursor() {
   emulate -L zsh
-  local buf=$1 cursor=$2 len=${#1} pos start end ch word
+  local buf=$1 cursor=$2 len=${#1} pos start end ch word offset
   (( cursor >= 0 && cursor < len )) || return 1
   pos=$(( cursor + 1 ))
   ch=${buf[pos]}
@@ -147,8 +274,26 @@ nandakke_lex_option_at_cursor() {
     (( end++ ))
   done
   word=${buf[$start,$end]}
+  offset=$(( cursor - (start - 1) ))
+  reply=("$word" "$offset")
+  return 0
+}
+
+nandakke_lex_option_at_cursor() {
+  emulate -L zsh
+  local buf=$1 cursor=$2
+  nandakke_lex_option_token_at_cursor "$buf" "$cursor" || return 1
+  reply=("$reply[1]")
+}
+
+nandakke_lex_option_token_at_cursor() {
+  emulate -L zsh
+  local buf=$1 cursor=$2 word offset
+  _nandakke_lex_word_at_cursor "$buf" "$cursor" || return 1
+  word=$reply[1]
+  offset=$reply[2]
   if [[ $word == -* && $word != '-' ]]; then
-    reply=("$word")
+    reply=("$word" "$offset")
     return 0
   fi
   return 1

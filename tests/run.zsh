@@ -2,7 +2,7 @@
 emulate -L zsh
 
 root=${${(%):-%x}:A:h:h}
-for f in config lexer alias man prompt claude ai render paste rewrite widget; do
+for f in config lexer alias man man-open prompt claude ai render paste rewrite widget; do
   source "$root/lib/$f.zsh"
 done
 
@@ -201,6 +201,59 @@ if nandakke_lex_option_at_cursor 'ls -la' 2; then fail "space not option" "$repl
 if nandakke_lex_option_at_cursor 'ls -la' 6; then fail "end of line not option" "$reply[1]"; else pass "end of line not option"; fi
 if nandakke_lex_option_at_cursor 'grep foo' 5; then fail "argument not option" "$reply[1]"; else pass "argument not option"; fi
 
+# カーソル位置のコマンド
+nandakke_lex_command_at_cursor 'cat f | grep x | head -n 2' 10
+assert_array "command at cursor pipeline" 'grep'
+nandakke_lex_command_at_cursor 'cat f | grep x | head -n 2' 23
+assert_array "command at cursor later option" 'head'
+nandakke_lex_command_at_cursor 'cat f | grep x | head -n 2' 26
+assert_array "command at cursor end of line" 'head'
+nandakke_lex_command_at_cursor $'echo foo\\\nbar | cat' 10
+assert_array "command at cursor line continuation" 'echo'
+nandakke_lex_command_at_cursor $'echo foo\\\nbar | cat' 17
+assert_array "command at cursor after line continuation" 'cat'
+nandakke_lex_command_at_cursor 'git log --oneline | head' 5
+assert_array "command at cursor subcommand" $'git\tlog'
+alias g='git'
+nandakke_lex_command_at_cursor 'g log --oneline | head' 4
+assert_array "command at cursor alias" $'git\tlog'
+unalias g 2>/dev/null
+
+# man の検索対象オプションとパターン
+nandakke_man_option_at_cursor 'grep -r foo' 6
+assert_array "man option short" '-r'
+nandakke_man_option_at_cursor 'grep -rn foo' 6
+assert_array "man option bundled first" '-r'
+nandakke_man_option_at_cursor 'grep -rn foo' 7
+assert_array "man option bundled second" '-n'
+nandakke_man_option_at_cursor 'grep --include=GLOB foo' 8
+assert_array "man option long with value" '--include'
+nandakke_man_option_at_cursor 'grep --include=GLOB foo' 17
+assert_array "man option long cursor in value" '--include'
+nandakke_man_option_at_cursor 'grep -5 foo' 6
+assert_array "man option numeric" '-5'
+if nandakke_man_option_at_cursor 'grep foo' 6; then fail "man option argument" "$reply[1]"; else pass "man option argument"; fi
+nandakke_man_option_search_pattern '-r'
+pat=$reply[1]
+if [[ '       -r, --recursive' =~ $pat ]]; then pass "search pattern matches -r definition"; else fail "search pattern matches -r definition" "$pat"; fi
+if [[ '       --recursive' =~ $pat ]]; then fail "search pattern ignores --recursive" "$pat"; else pass "search pattern ignores --recursive"; fi
+nandakke_man_option_search_pattern '-n'
+pat=$reply[1]
+if [[ '       -n, --line-number' =~ $pat ]]; then pass "search pattern matches bundled char"; else fail "search pattern matches bundled char" "$pat"; fi
+nandakke_man_option_search_pattern '--include'
+pat=$reply[1]
+if [[ '       --include=GLOB' =~ $pat ]]; then pass "search pattern matches long option"; else fail "search pattern matches long option" "$pat"; fi
+nandakke_man_option_search_pattern '-5'
+pat=$reply[1]
+if [[ '       -5' =~ $pat ]]; then pass "search pattern matches numeric option"; else fail "search pattern matches numeric option" "$pat"; fi
+nandakke_man_search_pattern_matches $'       -n, --line-number\n' '^[[:space:]]*-n([^[:alnum:]-]|$)'
+if (( $? == 0 )); then pass "search pattern matches page text"; else fail "search pattern matches page text" "not matched"; fi
+if nandakke_man_search_pattern_matches $'       -n, --line-number\n' '^[[:space:]]*-z([^[:alnum:]-]|$)'; then
+  fail "search pattern rejects missing explanation" "matched"
+else
+  pass "search pattern rejects missing explanation"
+fi
+
 # コメント行の除去
 nandakke_lex_strip_comment_lines $'echo a\n# note\nls # inline'
 assert_eq "strip comment lines" "$reply[1]" $'echo a\nls # inline'
@@ -210,8 +263,14 @@ key=$(zsh -f -c "zmodload zsh/zle; source ${(q)root}/nandakke.zsh; bindkey '^M'"
 assert_eq "default enter binding" "$key" '"^M" nandakke-rewrite'
 key=$(zsh -f -c "zmodload zsh/zle; source ${(q)root}/nandakke.zsh; bindkey '^J'")
 assert_eq "default ctrl-j untouched" "$key" '"^J" accept-line'
+key=$(zsh -f -c "zmodload zsh/zle; source ${(q)root}/nandakke.zsh; bindkey '^[h'")
+assert_eq "default alt-h binding" "$key" '"^[h" nandakke-man'
+key=$(zsh -f -c "zmodload zsh/zle; source ${(q)root}/nandakke.zsh; bindkey '^[H'")
+assert_eq "default alt-shift-h binding" "$key" '"^[H" nandakke-man'
 key=$(NANDAKKE_NO_DEFAULT_KEYS=1 zsh -f -c "zmodload zsh/zle; source ${(q)root}/nandakke.zsh; bindkey '^M'")
 assert_eq "no default keys leaves enter" "$key" '"^M" accept-line'
+key=$(NANDAKKE_NO_DEFAULT_KEYS=1 zsh -f -c "zmodload zsh/zle; source ${(q)root}/nandakke.zsh; bindkey '^[h'")
+assert_eq "no default keys leaves alt-h" "$key" '"^[h" run-help'
 
 # プロンプト
 nandakke_build_explain_prompt 'ls -la' '' '-la'
@@ -441,9 +500,18 @@ printf '%s\n' "RAN \$*" >> "$work/ls_ran"
 printf '%s\n' "LS FAKE"
 SH
 chmod +x "$work/bin/ls"
-cat > "$work/bin/man" <<'SH'
+cat > "$work/bin/man" <<SH
 #!/bin/sh
-printf 'FAKE MAN %s\n' "$1"
+printf '%s\n' "\$1" >> "$work/pty_man_calls"
+case "\$1" in
+  grep)
+    printf 'FAKE MAN %s\n' "\$1"
+    printf '       -r, --recursive\n'
+    printf '       -n, --line-number\n'
+    ;;
+  head|git|git-log|cat) printf 'FAKE MAN %s\n' "\$1" ;;
+  *) exit 1 ;;
+esac
 SH
 chmod +x "$work/bin/man"
 cat > "$work/fake_claude" <<SH
@@ -504,11 +572,25 @@ pty_write() {
 }
 
 zsh_bin=$(whence -p zsh)
+cat > "$work/bin/less" <<SH
+#!/usr/bin/env zsh
+printf '%s\n' "\$*" >> "$work/less_calls"
+local content=\$(cat)
+printf '%s\n' "\$content" > "$work/less_content"
+print -r -- "FAKE LESS OPEN \$*"
+local key=''
+while true; do
+  read -r -k 1 key </dev/tty || break
+  [[ \$key == q ]] && break
+done
+print -r -- "FAKE LESS CLOSED"
+SH
+chmod +x "$work/bin/less"
 pty_name=ndkpty
-pty_cmd="env PS1='NDK> ' HOME=$work/home LANG=C.UTF-8 TERM=xterm-256color NANDAKKE_ENTER_SUPPRESS_SECONDS=2 NANDAKKE_CLAUDE_BIN=$work/fake_claude NANDAKKE_CACHE_DIR=$work/cache PATH=$work/bin:/usr/bin:/bin $zsh_bin -f"
+pty_cmd="env PS1='NDK> ' HOME=$work/home LANG=C.UTF-8 TERM=xterm-256color NANDAKKE_ENTER_SUPPRESS_SECONDS=2 NANDAKKE_CLAUDE_BIN=$work/fake_claude NANDAKKE_CACHE_DIR=$work/cache PATH=$work/bin:$work/other:/usr/bin:/bin $zsh_bin -f"
 if zpty -b "$pty_name" "$pty_cmd"; then
   pty_read_until "$pty_name" 'NDK> ' 5 >/dev/null 2>&1 || true
-  pty_write "$pty_name" "source ${(q)root}/nandakke.zsh; print -r -- \"NDK\"'_READY'"$'\n'
+  pty_write "$pty_name" "source ${(q)root}/nandakke.zsh; NANDAKKE_PACKAGED_DIRS=($work/bin); print -r -- \"NDK\"'_READY'"$'\n'
   if pty_read_until "$pty_name" 'NDK_READY' 5; then
     pass "pty shell sourced nandakke"
   else
@@ -635,6 +717,130 @@ if zpty -b "$pty_name" "$pty_cmd"; then
   else
     fail "pty enter right after generation is discarded" "ran=$(cat -- "$work/ls_ran" 2>/dev/null) calls=$(wc -l < "$work/claude_calls") want=$calls_after_generation"
   fi
+
+  pty_write "$pty_name" $'\x15'
+  sleep 0.1
+  pty_drain "$pty_name"
+  rm -f -- "$work/less_calls" "$work/less_content" "$work/pty_man_calls"
+  pty_write "$pty_name" 'grep -rn foo'
+  sleep 0.15
+  pty_write "$pty_name" $'\x02\x02\x02\x02\x02'
+  sleep 0.1
+  pty_write "$pty_name" $'\x1bh'
+  if pty_read_until "$pty_name" 'FAKE LESS OPEN' 5; then
+    less_line=$(<"$work/less_calls")
+    if [[ $less_line == *'-p ^[[:space:]]{7}-n([^[:alnum:]-]|$)'* ]]; then
+      pass "pty alt-h passes option search pattern"
+    else
+      fail "pty alt-h passes option search pattern" "$less_line"
+    fi
+    if grep -q '^grep$' "$work/pty_man_calls" && [[ $(<"$work/less_content") == *'FAKE MAN grep'* ]]; then
+      pass "pty alt-h opens cursor command man"
+    else
+      fail "pty alt-h opens cursor command man" "man=$(cat -- "$work/pty_man_calls") content=$(cat -- "$work/less_content")"
+    fi
+  else
+    fail "pty alt-h opens man pager" "$pty_out"
+  fi
+  pty_write "$pty_name" 'q'
+  if pty_read_until "$pty_name" 'FAKE LESS CLOSED' 5; then
+    pass "pty alt-h closes pager with q"
+  else
+    fail "pty alt-h closes pager with q" "$pty_out"
+  fi
+  sleep 0.1
+  pty_drain "$pty_name"
+  pty_write "$pty_name" 'X'
+  pty_write "$pty_name" $'\x0c'
+  if pty_read_until "$pty_name" 'grep -rXn foo' 5; then
+    pass "pty alt-h restores buffer and cursor"
+  else
+    fail "pty alt-h restores buffer and cursor" "$pty_out"
+  fi
+  pty_write "$pty_name" $'\x15'
+  sleep 0.1
+  pty_drain "$pty_name"
+
+  rm -f -- "$work/less_calls" "$work/less_content"
+  pty_write "$pty_name" 'grep foo'
+  sleep 0.1
+  pty_write "$pty_name" $'\x1bh'
+  if pty_read_until "$pty_name" 'FAKE LESS OPEN' 5; then
+    less_line=$(<"$work/less_calls")
+    if [[ $less_line == *'-p '* ]]; then
+      fail "pty alt-h opens top when not on option" "$less_line"
+    else
+      pass "pty alt-h opens top when not on option"
+    fi
+  else
+    fail "pty alt-h opens top when not on option" "$pty_out"
+  fi
+  pty_write "$pty_name" 'q'
+  pty_read_until "$pty_name" 'FAKE LESS CLOSED' 5 >/dev/null 2>&1 || true
+  sleep 0.1
+  pty_drain "$pty_name"
+  pty_write "$pty_name" $'\x15'
+  sleep 0.1
+  pty_drain "$pty_name"
+
+  rm -f -- "$work/less_calls" "$work/less_content"
+  pty_write "$pty_name" 'grep -z foo'
+  sleep 0.1
+  pty_write "$pty_name" $'\x02\x02\x02\x02\x02'
+  sleep 0.1
+  pty_write "$pty_name" $'\x1bh'
+  if pty_read_until "$pty_name" 'FAKE LESS OPEN' 5; then
+    less_line=$(<"$work/less_calls")
+    if [[ $less_line == *'-p '* ]]; then
+      fail "pty alt-h opens man when explanation not found" "$less_line"
+    else
+      pass "pty alt-h opens man when explanation not found"
+    fi
+  else
+    fail "pty alt-h opens man when explanation not found" "$pty_out"
+  fi
+  pty_write "$pty_name" 'q'
+  pty_read_until "$pty_name" 'FAKE LESS CLOSED' 5 >/dev/null 2>&1 || true
+  sleep 0.1
+  pty_drain "$pty_name"
+  pty_write "$pty_name" $'\x15'
+  sleep 0.1
+  pty_drain "$pty_name"
+
+  rm -f -- "$work/script_marker" "$work/less_calls" "$work/pty_man_calls"
+  pty_write "$pty_name" 'myscript -x'
+  sleep 0.1
+  pty_write "$pty_name" $'\x1bh'
+  if pty_read_until "$pty_name" 'man も --help も見つかりません' 5; then
+    if [[ ! -f "$work/script_marker" && ! -f "$work/less_calls" ]]; then
+      pass "pty missing man reports reason without running help"
+    else
+      fail "pty missing man reports reason without running help" "script=$(cat -- "$work/script_marker" 2>/dev/null) less=$(cat -- "$work/less_calls" 2>/dev/null)"
+    fi
+  else
+    fail "pty missing man reports reason" "$pty_out"
+  fi
+  pty_write "$pty_name" $'\x15'
+  sleep 0.1
+  pty_drain "$pty_name"
+
+  rm -f -- "$work/help_marker" "$work/less_calls" "$work/less_content"
+  pty_write "$pty_name" 'fakepkg -x'
+  sleep 0.1
+  pty_write "$pty_name" $'\x1bh'
+  if pty_read_until "$pty_name" 'FAKE LESS OPEN' 5; then
+    if [[ -f "$work/help_marker" ]] && grep -q 'FAKE HELP OUTPUT' "$work/less_content"; then
+      pass "pty missing man opens packaged --help in pager"
+    else
+      fail "pty missing man opens packaged --help in pager" "content=$(cat -- "$work/less_content")"
+    fi
+  else
+    fail "pty missing man opens packaged --help in pager" "$pty_out"
+  fi
+  pty_write "$pty_name" 'q'
+  pty_read_until "$pty_name" 'FAKE LESS CLOSED' 5 >/dev/null 2>&1 || true
+  sleep 0.1
+  pty_drain "$pty_name"
 
   zpty -d "$pty_name" 2>/dev/null
 else
