@@ -10,7 +10,8 @@ nandakke-explain() {
   local ai_prompt=$reply[1]
   nandakke_ai_call_widget "$ai_prompt" "$material" "$NANDAKKE_SYSTEM_PROMPT"
   [[ $NANDAKKE_AI_STATUS == ok ]] || return 0
-  nandakke_render_lines "$NANDAKKE_AI_RESULT"
+  nandakke_mask_restore "$NANDAKKE_AI_RESULT"
+  nandakke_render_lines "$reply[1]"
   zle -I
   print -rl -- "${reply[@]}"
   return 0
@@ -83,8 +84,27 @@ nandakke-rewrite() {
     print -rl -- "${reply[@]}"
     return 0
   fi
+  nandakke_mask_restore "$NANDAKKE_REWRITE_EXPLANATION"
+  NANDAKKE_REWRITE_EXPLANATION=$reply[1]
+  local restored_command='' leftover=0
+  if [[ $NANDAKKE_REWRITE_KIND == command ]]; then
+    nandakke_mask_restore "$NANDAKKE_REWRITE_OUTPUT_COMMAND"
+    restored_command=$reply[1]
+    if nandakke_mask_has_leftover "$restored_command"; then
+      leftover=1
+    else
+      NANDAKKE_REWRITE_OUTPUT_COMMAND=$restored_command
+    fi
+  fi
   nandakke_render_lines "$NANDAKKE_REWRITE_EXPLANATION"
   local -a lines=("${reply[@]}")
+  if (( leftover )); then
+    nandakke_report_error '伏せた値の目印を元に戻せないため、書き換えませんでした'
+    lines+=("${reply[@]}")
+    zle -I
+    print -rl -- "${lines[@]}"
+    return 0
+  fi
   zle -I
   print -rl -- "${lines[@]}"
   if [[ $NANDAKKE_REWRITE_KIND == command ]]; then

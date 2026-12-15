@@ -2,7 +2,7 @@
 emulate -L zsh
 
 root=${${(%):-%x}:A:h:h}
-for f in config lexer alias man man-open prompt claude ai render paste rewrite widget; do
+for f in config lexer mask alias man man-open prompt claude ai render paste rewrite widget; do
   source "$root/lib/$f.zsh"
 done
 
@@ -193,6 +193,121 @@ NANDAKKE_CLAUDE_OUTPUT_TOKENS=23
 nandakke_render_lines $'\n結果\n\e[31m赤\e[0m\n'
 assert_array "render lines" $'結果\n赤' '出所: grep: man / head: AI だけ' 'トークン数: 123 (入力 100 / 出力 23)'
 NANDAKKE_MAN_SOURCES=()
+
+# 秘密のマスキング
+mask_case() {
+  local label=$1 input=$2
+  nandakke_mask_begin
+  nandakke_mask_text "$input"
+  if [[ $reply[1] == *'<伏せ'* && $reply[1] == *'>'* ]]; then
+    pass "$label"
+  else
+    fail "$label" "$reply[1]"
+  fi
+}
+mask_case "mask mysql -p password" 'mysql -u root -phunter2'
+if [[ $reply[1] != *'hunter2'* && $reply[1] == *'mysql -u root -p<伏せ1:パスワード>'* ]]; then pass "mask mysql hides password"; else fail "mask mysql hides password" "$reply[1]"; fi
+nandakke_mask_begin
+nandakke_mask_text 'curl -u admin:Summer2024! URL'
+assert_eq "mask curl -u user:pass" "$reply[1]" 'curl -u admin:<伏せ1:パスワード> URL'
+nandakke_mask_begin
+nandakke_mask_text 'export DB_PASSWORD=hunter2'
+assert_eq "mask password assignment" "$reply[1]" 'export DB_PASSWORD=<伏せ1:パスワード>'
+nandakke_mask_begin
+nandakke_mask_text 'https://user:pass@host'
+assert_eq "mask url password" "$reply[1]" 'https://user:<伏せ1:パスワード>@host'
+nandakke_mask_begin
+nandakke_mask_text 'curl -H "Authorization: Bearer abc.def"'
+assert_eq "mask auth header" "$reply[1]" 'curl -H "Authorization: <伏せ1:トークン>"'
+nandakke_mask_begin
+nandakke_mask_text 'echo ghp_1234567890abcdef'
+if [[ $reply[1] != *'ghp_'* && $reply[1] == *'<伏せ1:トークン>'* ]]; then pass "mask ghp token"; else fail "mask ghp token" "$reply[1]"; fi
+nandakke_mask_begin
+nandakke_mask_text 'deploy 8fK2mQ9xLp3Zr7Tb'
+assert_eq "mask random-looking token" "$reply[1]" 'deploy <伏せ1:ランダムな値>'
+nandakke_mask_begin
+nandakke_mask_text 'git show 0123456789abcdef0123456789abcdef01234567'
+assert_eq "mask 40 hex hash" "$reply[1]" 'git show <伏せ1:ハッシュ>'
+nandakke_mask_begin
+nandakke_mask_text 'kubectl create secret generic s --from-literal=password=hunter2'
+assert_eq "mask keyword pair inside option" "$reply[1]" 'kubectl create secret generic s --from-literal=password=<伏せ1:パスワード>'
+nandakke_mask_begin
+nandakke_mask_text 'curl "https://h/v1?api_key=AbC123&page=2"'
+assert_eq "mask keyword pair in url query" "$reply[1]" 'curl "https://h/v1?api_key=<伏せ1:パスワード>&page=2"'
+nandakke_mask_begin
+nandakke_mask_text 'aws configure set aws_secret_access_key wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY'
+assert_eq "mask value after secret name" "$reply[1]" 'aws configure set aws_secret_access_key <伏せ1:トークン>'
+
+for not_secret in 'mkdir -p dir' 'ssh -p 22 host' 'nginx:1.25-alpine' 'IMG_2034.jpg' '/usr/local/bin/foo' 'v1.2.3' 'feature/ABC-123' 'grep password file.txt' 'kubectl get secret mysecret' 'sort --sort-key=3 x'; do
+  nandakke_mask_begin
+  nandakke_mask_text "$not_secret"
+  if [[ $reply[1] == "$not_secret" && $NANDAKKE_MASK_COUNT == 0 ]]; then
+    pass "not masked: $not_secret"
+  else
+    fail "not masked: $not_secret" "$reply[1] count=$NANDAKKE_MASK_COUNT"
+  fi
+done
+
+nandakke_mask_begin
+nandakke_mask_text 'export DB_PASSWORD=hunter2 && mysql -u root -phunter2'
+assert_eq "same value same marker" "$reply[1]" 'export DB_PASSWORD=<伏せ1:パスワード> && mysql -u root -p<伏せ1:パスワード>'
+assert_eq "masked distinct count" "$NANDAKKE_MASK_COUNT" '1'
+marker='<伏せ1:パスワード>'
+nandakke_mask_restore "mysql -u root -p${marker}"
+assert_eq "restore command" "$reply[1]" 'mysql -u root -phunter2'
+nandakke_mask_restore "パスワード ${marker} と ${marker} を使う"
+assert_eq "restore explanation twice" "$reply[1]" 'パスワード hunter2 と hunter2 を使う'
+nandakke_mask_restore 'mysql -u root -p'
+assert_eq "restore when marker removed" "$reply[1]" 'mysql -u root -p'
+if nandakke_mask_has_leftover 'mysql -u root -p'; then fail "removed marker is not leftover" "detected"; else pass "removed marker is not leftover"; fi
+nandakke_mask_restore "mysql -u root -p${marker} --token=<伏せ9:トークン>"
+if [[ $reply[1] == *'hunter2'* ]] && nandakke_mask_has_leftover "$reply[1]"; then pass "unknown marker detected after restore"; else fail "unknown marker detected after restore" "$reply[1]"; fi
+nandakke_mask_restore 'mysql -p<伏せ1:パスワード'
+if nandakke_mask_has_leftover "$reply[1]"; then pass "broken marker detected"; else fail "broken marker detected" "$reply[1]"; fi
+nandakke_mask_restore 'mysql -p伏せ1:パスワード>'
+if nandakke_mask_has_leftover "$reply[1]"; then pass "broken marker without angle bracket detected"; else fail "broken marker without angle bracket detected" "$reply[1]"; fi
+
+nandakke_build_explain_prompt 'mysql -u root -phunter2' 'mysql -u root -phunter2 --ssl' ''
+if [[ $reply[1] != *'hunter2'* && $reply[1] == *'<伏せ1:パスワード>'* && $reply[1] == *'--ssl'* ]]; then
+  pass "explain prompt masks command and alias expansion"
+else
+  fail "explain prompt masks command and alias expansion" "$reply[1]"
+fi
+nandakke_build_explain_prompt 'mysql -u root -phunter2' '' '-phunter2'
+if [[ $reply[1] != *'hunter2'* && $reply[1] == *'オプション -p<伏せ1:パスワード>'* ]]; then
+  pass "explain prompt masks option value"
+else
+  fail "explain prompt masks option value" "$reply[1]"
+fi
+nandakke_build_rewrite_prompt rewrite 'mysql -u root -phunter2' 'mysql -u root -phunter2' 'データベースも'
+if [[ $reply[1] != *'hunter2'* && $reply[1] == *'<伏せ1:パスワード>'* ]]; then
+  pass "rewrite prompt masks command"
+else
+  fail "rewrite prompt masks command" "$reply[1]"
+fi
+nandakke_build_rewrite_prompt generate '' '' 'echo ghp_1234567890abcdef'
+if [[ $reply[1] != *'ghp_'* && $reply[1] == *'<伏せ1:トークン>'* ]]; then
+  pass "generate prompt masks desire"
+else
+  fail "generate prompt masks desire" "$reply[1]"
+fi
+if [[ $NANDAKKE_SYSTEM_PROMPT == *'目印'* && $NANDAKKE_REWRITE_SYSTEM_PROMPT == *'目印'* ]]; then
+  pass "system prompts mention markers"
+else
+  fail "system prompts mention markers" "missing"
+fi
+
+NANDAKKE_CLAUDE_TOKENS=10
+NANDAKKE_CLAUDE_INPUT_TOKENS=8
+NANDAKKE_CLAUDE_OUTPUT_TOKENS=2
+NANDAKKE_MAN_SOURCES=()
+NANDAKKE_MASK_COUNT=2
+nandakke_render_lines '説明'
+if [[ ${reply[-1]} == '伏せて送った値: 2 件' ]]; then pass "render shows mask count"; else fail "render shows mask count" "${reply[*]}"; fi
+NANDAKKE_MASK_COUNT=0
+nandakke_render_lines '説明'
+if [[ ${reply[-1]} != '伏せて送った値'* ]]; then pass "render hides zero mask count"; else fail "render hides zero mask count" "${reply[*]}"; fi
+nandakke_mask_begin
 
 # オプションの判定
 nandakke_lex_option_at_cursor 'ls -la' 3
@@ -517,6 +632,7 @@ chmod +x "$work/bin/man"
 cat > "$work/fake_claude" <<SH
 #!/bin/sh
 cat > "$work/claude_stdin"
+printf '%s\n' "\$@" > "$work/claude_pty_args"
 printf 'call\n' >> "$work/claude_calls"
 case "\$*" in
   *キャンセル*)
@@ -525,6 +641,15 @@ case "\$*" in
     ;;
   *'希望: ls を詳しく'*)
     result='NANDAKKE_COMMAND\nls -la\nNANDAKKE_EXPLANATION\n詳細を表示します。'
+    ;;
+  *'希望: 接続先も'*)
+    result='NANDAKKE_COMMAND\nmysql -u root -p<伏せ1:パスワード> db\nNANDAKKE_EXPLANATION\nパスワード <伏せ1:パスワード> を使います。'
+    ;;
+  *'希望: 不明な目印'*)
+    result='NANDAKKE_COMMAND\nmysql -u root -p<伏せ9:トークン>\nNANDAKKE_EXPLANATION\n書き換えです。'
+    ;;
+  *mysql*)
+    result='mysql: MySQL クライアントです。\n-p: パスワード <伏せ1:パスワード> を指定します。'
     ;;
   *)
     result='NANDAKKE_COMMAND\ngrep -r foo\nNANDAKKE_EXPLANATION\n-r を足しました。'
@@ -839,6 +964,74 @@ if zpty -b "$pty_name" "$pty_cmd"; then
   fi
   pty_write "$pty_name" 'q'
   pty_read_until "$pty_name" 'FAKE LESS CLOSED' 5 >/dev/null 2>&1 || true
+  sleep 0.1
+  pty_drain "$pty_name"
+
+  pty_write "$pty_name" $'\x15'
+  sleep 0.1
+  pty_drain "$pty_name"
+  pty_write "$pty_name" '_nandakke_rewrite_guard_until=0'$'\n'
+  pty_read_until "$pty_name" 'NDK> ' 3 >/dev/null 2>&1 || true
+  pty_drain "$pty_name"
+  rm -f -- "$work/claude_pty_args" "$work/claude_stdin" "$work/cache/last-error.log"
+  pty_write "$pty_name" 'mysql -u root -phunter2 # 接続先も'$'\r'
+  if pty_read_until "$pty_name" '伏せて送った値: 1 件' 5 && [[ $pty_out == *'パスワード hunter2'* && $pty_out == *'mysql -u root -phunter2 db'* ]]; then
+    pass "pty rewrite restores command and explanation"
+  else
+    fail "pty rewrite restores command and explanation" "$pty_out"
+  fi
+  if [[ -f "$work/claude_pty_args" ]] && ! grep -q 'hunter2' "$work/claude_pty_args" && ! grep -q 'hunter2' "$work/claude_stdin"; then
+    pass "pty rewrite sends no secret to claude"
+  else
+    fail "pty rewrite sends no secret to claude" "args=$(cat -- "$work/claude_pty_args" 2>/dev/null) stdin=$(cat -- "$work/claude_stdin" 2>/dev/null)"
+  fi
+
+  pty_write "$pty_name" $'\x15'
+  sleep 0.1
+  pty_drain "$pty_name"
+  pty_write "$pty_name" '_nandakke_rewrite_guard_until=0'$'\n'
+  pty_read_until "$pty_name" 'NDK> ' 3 >/dev/null 2>&1 || true
+  pty_drain "$pty_name"
+  rm -f -- "$work/claude_pty_args" "$work/claude_stdin"
+  pty_write "$pty_name" 'mysql -u root -phunter2'
+  sleep 0.1
+  pty_write "$pty_name" $'\x1be'
+  if pty_read_until "$pty_name" '伏せて送った値: 1 件' 5 && [[ $pty_out == *'パスワード hunter2'* ]]; then
+    pass "pty explain restores explanation"
+  else
+    fail "pty explain restores explanation" "$pty_out"
+  fi
+  if [[ -f "$work/claude_pty_args" ]] && ! grep -q 'hunter2' "$work/claude_pty_args" && ! grep -q 'hunter2' "$work/claude_stdin"; then
+    pass "pty explain sends no secret to claude"
+  else
+    fail "pty explain sends no secret to claude" "args=$(cat -- "$work/claude_pty_args" 2>/dev/null) stdin=$(cat -- "$work/claude_stdin" 2>/dev/null)"
+  fi
+
+  pty_write "$pty_name" $'\x15'
+  sleep 0.1
+  pty_drain "$pty_name"
+  pty_write "$pty_name" '_nandakke_rewrite_guard_until=0'$'\n'
+  pty_read_until "$pty_name" 'NDK> ' 3 >/dev/null 2>&1 || true
+  pty_drain "$pty_name"
+  rm -f -- "$work/claude_pty_args" "$work/claude_stdin" "$work/cache/last-error.log"
+  pty_write "$pty_name" 'mysql -u root -phunter2 # 不明な目印'$'\r'
+  if pty_read_until "$pty_name" '目印を元に戻せない' 5; then
+    pty_drain "$pty_name"
+    pty_write "$pty_name" $'\x0c'
+    if pty_read_until "$pty_name" 'mysql -u root -phunter2 # 不明な目印' 5; then
+      pass "pty leftover marker keeps original input"
+    else
+      fail "pty leftover marker keeps original input" "$pty_out"
+    fi
+  else
+    fail "pty leftover marker reports reason" "$pty_out"
+  fi
+  if [[ -f "$work/cache/last-error.log" ]] && ! grep -q 'hunter2' "$work/cache/last-error.log" && ! grep -q 'mysql' "$work/cache/last-error.log"; then
+    pass "error log has no command or secret"
+  else
+    fail "error log has no command or secret" "$(cat -- "$work/cache/last-error.log" 2>/dev/null)"
+  fi
+  pty_write "$pty_name" $'\x15'
   sleep 0.1
   pty_drain "$pty_name"
 

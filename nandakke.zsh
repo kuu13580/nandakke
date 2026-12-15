@@ -1,6 +1,7 @@
 _nandakke_dir=${${(%):-%x}:A:h}
 source "$_nandakke_dir/lib/config.zsh"
 source "$_nandakke_dir/lib/lexer.zsh"
+source "$_nandakke_dir/lib/mask.zsh"
 source "$_nandakke_dir/lib/alias.zsh"
 source "$_nandakke_dir/lib/man.zsh"
 source "$_nandakke_dir/lib/man-open.zsh"
