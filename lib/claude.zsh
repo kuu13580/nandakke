@@ -17,76 +17,20 @@ nandakke_claude_args() {
 nandakke_claude_exec() {
   local bin=${NANDAKKE_CLAUDE_BIN:-claude}
   local limit=${NANDAKKE_TIMEOUT:-60}
-  : _NANDAKKE_CLAUDE_DEFAULT_EXEC_MARKER
   if (( ${+commands[timeout]} )) && [[ $limit == <-> ]] && (( limit > 0 )); then
-    timeout "$limit" "$bin" "$@"
+    # --foreground が無いと timeout が別のプロセスグループに移り、Ctrl+C が claude に届かない
+    timeout --foreground "$limit" "$bin" "$@"
   else
     "$bin" "$@"
   fi
-}
-
-_nandakke_claude_call_background() {
-  emulate -L zsh
-  local material=$1
-  shift
-  local -a args=("$@")
-  local outfile='' errfile='' pid='' rc=0 timed_out=0
-  local limit=${NANDAKKE_TIMEOUT:-60}
-  _nandakke_make_tempfile || {
-    printf '%s' "$material" | nandakke_claude_exec "${args[@]}"
-    return $?
-  }
-  outfile=$reply[1]
-  _nandakke_make_tempfile || {
-    _nandakke_remove_file "$outfile"
-    printf '%s' "$material" | nandakke_claude_exec "${args[@]}"
-    return $?
-  }
-  errfile=$reply[1]
-  {
-    trap - EXIT
-    printf '%s' "$material" | nandakke_claude_exec "${args[@]}"
-  } >"$outfile" 2>"$errfile" &
-  pid=$!
-  local start=$EPOCHREALTIME now elapsed
-  while kill -0 "$pid" 2>/dev/null; do
-    now=$EPOCHREALTIME
-    elapsed=$(( now - start ))
-    if (( elapsed >= limit )); then
-      kill -TERM "$pid" 2>/dev/null
-      timed_out=1
-      break
-    fi
-    if ! zmodload -F zsh/zselect b:zselect 2>/dev/null && ! zmodload zsh/zselect 2>/dev/null; then
-      sleep 0.05
-    else
-      zselect -t 5 2>/dev/null
-    fi
-  done
-  wait "$pid" 2>/dev/null
-  rc=$?
-  if (( timed_out )); then
-    rc=124
-  fi
-  cat -- "$outfile" 2>/dev/null
-  cat -- "$errfile" >&2 2>/dev/null
-  _nandakke_remove_file "$outfile"
-  _nandakke_remove_file "$errfile"
-  return $rc
 }
 
 nandakke_claude_call() {
   emulate -L zsh
   local request_prompt=$1 material=$2 system_prompt=${3:-}
   local -a args
-  local limit=${NANDAKKE_TIMEOUT:-60}
   nandakke_claude_args "$request_prompt" "$system_prompt"
   args=("${reply[@]}")
-  if [[ ${functions[nandakke_claude_exec]-} != *_NANDAKKE_CLAUDE_DEFAULT_EXEC_MARKER* ]] \
-    && (( ${+commands[timeout]} )) && [[ $limit == <-> ]] && (( limit > 0 )); then
-    _nandakke_claude_call_background "$material" "${args[@]}"
-    return $?
-  fi
   printf '%s' "$material" | nandakke_claude_exec "${args[@]}"
 }
 

@@ -873,19 +873,6 @@ if (( t_end - t_start < 3 )); then pass "claude call timeout returns quickly"; e
 NANDAKKE_CLAUDE_BIN=$saved_bin
 NANDAKKE_TIMEOUT=$saved_timeout
 
-# タイムアウトを上書きされた実行関数にも適用する
-nandakke_claude_exec() { sleep 5; }
-NANDAKKE_TIMEOUT=1
-t_start=$EPOCHREALTIME
-nandakke_claude_call 'p' '' >/dev/null 2>/dev/null
-st=$?
-t_end=$EPOCHREALTIME
-if (( st == 124 )); then pass "claude overridden exec timeout status"; else fail "claude overridden exec timeout status" "status=$st"; fi
-if (( t_end - t_start < 3 )); then pass "claude overridden exec timeout returns quickly"; else fail "claude overridden exec timeout returns quickly" "elapsed=$(( t_end - t_start ))"; fi
-NANDAKKE_TIMEOUT=$saved_timeout
-unfunction nandakke_claude_exec 2>/dev/null
-source "$root/lib/claude.zsh"
-
 # README の interactivecomments
 readme=$(<"$root/README.md")
 if [[ $readme == *interactivecomments* && $readme == *'設定を変えない'* ]]; then
@@ -937,7 +924,7 @@ case "\$*" in
     exit 1
     ;;
   *'希望: 遅い'*)
-    sleep 5
+    sleep 5 </dev/null >/dev/null 2>&1
     result='NANDAKKE_COMMAND\nls -la\nNANDAKKE_EXPLANATION\n遅い応答です。'
     ;;
   *キャンセル*)
@@ -1101,7 +1088,7 @@ if zpty -b "$pty_name" "$pty_cmd"; then
   done
   sleep 0.4
   pty_write "$pty_name" $'\x03'
-  if pty_read_until "$pty_name" '中止しました' 5; then
+  if pty_read_until "$pty_name" '中止しました' 2; then
     pty_drain "$pty_name"
     pty_write "$pty_name" $'\x0c'
     if pty_read_until "$pty_name" 'NDK> grep foo # キャンセル' 5; then
