@@ -4,7 +4,7 @@ if (( ! ${+NANDAKKE_CACHE_DIR} )); then
   typeset -g NANDAKKE_CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/nandakke"
 fi
 if (( ! ${+NANDAKKE_MAX_MAN_CHARS} )); then
-  typeset -gi NANDAKKE_MAX_MAN_CHARS=400000
+  typeset -gi NANDAKKE_MAX_MAN_CHARS=500000
 fi
 if (( ! ${+NANDAKKE_PACKAGED_DIRS} )); then
   typeset -ga NANDAKKE_PACKAGED_DIRS=(/bin /usr/bin /sbin /usr/sbin)

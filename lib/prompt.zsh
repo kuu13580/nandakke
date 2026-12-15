@@ -1,5 +1,3 @@
-typeset -g NANDAKKE_MASK_PROMPT_NOTE=' <伏せ1:パスワード> のような目印は、秘密の値を伏せたものです。目印は書き換えずそのまま使い、目印の値の役割 (例: パスワードとして渡す) を解説に書いてください。'
-
 typeset -g NANDAKKE_SYSTEM_PROMPT='あなたは zsh のコマンドラインを日本語で簡潔に解説するアシスタントです。入力されたコマンドと、標準入力で渡された man や --help の内容だけを根拠にしてください。推測で存在しない説明を作らず、資料にない一般知識は簡潔に補ってください。出力に制御文字や ANSI エスケープを含めないでください。'"$NANDAKKE_MASK_PROMPT_NOTE"
 
 nandakke_build_explain_prompt() {
@@ -68,11 +66,9 @@ nandakke_build_rewrite_prompt() {
     p+="入力されたコマンドを希望どおりに書き換えてください。"
   fi
   p+=$'\n'"解説には足した・変えた部分と、なぜそのオプションを選んだかを書いてください。希望があいまいなときは一番妥当な1つに決め、別の解釈を1行添えてください。"
-  if [[ $mode == rewrite ]]; then
-    p+="このコマンドでは実現できないときは NANDAKKE_IMPOSSIBLE の形式で理由と代わりのコマンドを書いてください。"
-  else
-    p+="実現できないときは NANDAKKE_IMPOSSIBLE の形式で理由と代わりのコマンドを書いてください。"
-  fi
+  local impossible_prefix=''
+  [[ $mode == rewrite ]] && impossible_prefix='このコマンドでは'
+  p+="${impossible_prefix}実現できないときは NANDAKKE_IMPOSSIBLE の形式で理由と代わりのコマンドを書いてください。"
   p+=$'\n'"出力は NANDAKKE_COMMAND か NANDAKKE_IMPOSSIBLE で始まる指定の形式だけにし、それ以外の文章やコードフェンスを付けないでください。"
   if [[ $mode == rewrite ]]; then
     p+=$'\n'"man や --help の全文を標準入力で渡します。"

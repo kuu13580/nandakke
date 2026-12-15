@@ -46,25 +46,30 @@ _nandakke_alias_walk() {
         (( _nandakke_alias_prefix_args-- ))
         continue
       fi
-      if [[ $unq == "$tok" ]] && _nandakke_lex_is_assignment "$unq"; then
-        _nandakke_alias_out+=("$tok")
-        continue
-      fi
-      if _nandakke_lex_is_header_keyword "$unq"; then
-        _nandakke_alias_out+=("$tok")
-        _nandakke_alias_at_cmd=0
-        continue
-      fi
-      if _nandakke_lex_is_reserved_word "$unq"; then
-        _nandakke_alias_out+=("$tok")
-        continue
-      fi
-      if _nandakke_lex_is_wrapper "$unq"; then
-        _nandakke_lex_wrapper_args "$unq" "$@"
-        _nandakke_alias_prefix_args=$reply[1]
-        _nandakke_alias_out+=("$tok")
-        continue
-      fi
+      _nandakke_lex_command_prefix_kind "$unq"
+      case $reply[1] in
+        assignment)
+          if [[ $unq == "$tok" ]]; then
+            _nandakke_alias_out+=("$tok")
+            continue
+          fi
+          ;;
+        reserved)
+          _nandakke_alias_out+=("$tok")
+          continue
+          ;;
+        header)
+          _nandakke_alias_out+=("$tok")
+          _nandakke_alias_at_cmd=0
+          continue
+          ;;
+        wrapper)
+          _nandakke_lex_wrapper_args "$unq" "$@"
+          _nandakke_alias_prefix_args=$reply[1]
+          _nandakke_alias_out+=("$tok")
+          continue
+          ;;
+      esac
       if [[ $unq == "$tok" ]] && (( ${+aliases[$tok]} )) && [[ -z ${_nandakke_alias_stack[a:$tok]-} ]]; then
         _nandakke_alias_stack[a:$tok]=1
         val=${aliases[$tok]}

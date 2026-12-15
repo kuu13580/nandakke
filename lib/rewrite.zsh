@@ -121,14 +121,6 @@ nandakke_parse_rewrite_output() {
   return 1
 }
 
-_nandakke_now_seconds() {
-  if (( ${+EPOCHREALTIME} )); then
-    reply=("$EPOCHREALTIME")
-  else
-    reply=("$(date +%s.%N)")
-  fi
-}
-
 nandakke_rewrite_enter_suppressed() {
   emulate -L zsh
   local now=$1
@@ -137,8 +129,7 @@ nandakke_rewrite_enter_suppressed() {
 
 nandakke_rewrite_set_guard() {
   emulate -L zsh
-  _nandakke_now_seconds
-  _nandakke_rewrite_guard_until=$(( $reply[1] + NANDAKKE_ENTER_SUPPRESS_SECONDS ))
+  _nandakke_rewrite_guard_until=$(( EPOCHREALTIME + NANDAKKE_ENTER_SUPPRESS_SECONDS ))
 }
 
 nandakke_rewrite_history_match() {

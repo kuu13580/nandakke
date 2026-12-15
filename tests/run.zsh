@@ -2,7 +2,7 @@
 emulate -L zsh
 
 root=${${(%):-%x}:A:h:h}
-for f in config lexer mask alias man man-open prompt claude ai render paste rewrite widget; do
+for f in config text lexer alias json claude mask-rules mask man man-open prompt error render ai paste rewrite widget keys; do
   source "$root/lib/$f.zsh"
 done
 
@@ -52,13 +52,13 @@ _nandakke_test_pid=${sysparams[pid]:-0}
 trap 'zmodload zsh/zpty 2>/dev/null; zmodload zsh/system 2>/dev/null; if [[ ${sysparams[pid]:-0} == ${_nandakke_test_pid:-0} ]]; then zpty -d 2>/dev/null; rm -rf -- "$work"; fi' EXIT
 
 # 字句解析
-nandakke_lex_tokens 'echo "a # b" | grep foo\ bar # comment'
+nandakke_alias_expand_buffer 'echo "a # b" | grep foo\ bar # comment'
 assert_array "lexer tokens" 'echo' '"a # b"' '|' 'grep' 'foo\ bar' '# comment'
 
 # # の判定
 check_comment() {
   local label=$1 buf=$2 expect=$3
-  if nandakke_lex_last_is_comment "$buf"; then
+  if nandakke_lex_split_comment "$buf"; then
     if [[ $expect == true ]]; then pass "$label"; else fail "$label" "expected false"; fi
   else
     if [[ $expect == false ]]; then pass "$label"; else fail "$label" "expected true"; fi
@@ -77,13 +77,18 @@ check_comment "escaped hash" 'echo \#' false
 check_comment "comment with trailing newline" $'echo a # c\n' true
 
 # パイプラインのコマンド抽出
-nandakke_lex_commands 'cat f | grep x | head -n 2'
+lex_commands() {
+  local -a tokens
+  tokens=(${(Z+c+)${1}})
+  nandakke_lex_commands_from_tokens "${tokens[@]}"
+}
+lex_commands 'cat f | grep x | head -n 2'
 assert_array "pipeline commands" 'cat' 'grep' 'head'
-nandakke_lex_commands 'git log --oneline | head'
+lex_commands 'git log --oneline | head'
 assert_array "pipeline subcommand" 'git'$'\t''log' 'head'
-nandakke_lex_commands 'FOO=1 BAR=2 grep x 2>&1 | tee out > log'
+lex_commands 'FOO=1 BAR=2 grep x 2>&1 | tee out > log'
 assert_array "pipeline assignments and redirects" 'grep' 'tee'
-nandakke_lex_commands 'git -C /tmp log -5 && ls; pwd'
+lex_commands 'git -C /tmp log -5 && ls; pwd'
 assert_array "pipeline separators and git options" 'git'$'\t''log' 'ls' 'pwd'
 
 # alias 展開
@@ -651,21 +656,21 @@ PATH=$saved_path
 rm -f -- "$work/man_page_grep" "$work/man_page_cmd"
 
 # ラッパー・予約語の読み飛ばし
-nandakke_lex_commands 'sudo apt install x'
+lex_commands 'sudo apt install x'
 assert_array "wrapper sudo" 'apt'
-nandakke_lex_commands 'env FOO=1 make'
+lex_commands 'env FOO=1 make'
 assert_array "wrapper env" 'make'
-nandakke_lex_commands 'nohup cmd'
+lex_commands 'nohup cmd'
 assert_array "wrapper nohup" 'cmd'
-nandakke_lex_commands 'time cmd'
+lex_commands 'time cmd'
 assert_array "wrapper time" 'cmd'
-nandakke_lex_commands 'xargs grep'
+lex_commands 'xargs grep'
 assert_array "wrapper xargs" 'grep'
-nandakke_lex_commands 'timeout 5 curl x'
+lex_commands 'timeout 5 curl x'
 assert_array "wrapper timeout" 'curl'
-nandakke_lex_commands 'for f in *; do rm $f; done'
+lex_commands 'for f in *; do rm $f; done'
 assert_array "reserved for/do" 'rm'
-nandakke_lex_commands 'if true; then grep x f; else head f; fi'
+lex_commands 'if true; then grep x f; else head f; fi'
 assert_array "reserved if/then/else/fi" 'true' 'grep' 'head'
 alias g='git'
 nandakke_alias_expand_buffer 'sudo g log'
@@ -688,9 +693,14 @@ if [[ $reply[1] == 'sudo mysql -u root -p<伏せ1:パスワード>' ]]; then pas
 rm -f -- "$work/man_page_grep" "$work/man_page_sudo"
 
 # BSD man の太字 (文字\b文字)
-printf 'g\bgr\be\n' > "$work/man_page_overstrike"
+printf 'g\bgr\bre\be _\bx\n' > "$work/man_page_overstrike"
 nandakke_man_get_page overstrike
-assert_eq "man strips bold overstrike" "$reply[1]" 'gre'
+assert_eq "man strips bold overstrike" "$reply[1]" 'gre x'
+# curl の man (約 28 万文字) 程度でも待たせない
+{ repeat 6000 print -r -- $'       -r, --recursive\b\b  Read all files under each directory, recursively.' } > "$work/man_page_bigpage"
+_big_start=$EPOCHREALTIME
+nandakke_man_get_page bigpage
+if (( EPOCHREALTIME - _big_start < 3 )); then pass "man large page is fast"; else fail "man large page is fast" "$(( EPOCHREALTIME - _big_start ))s"; fi
 rm -f -- "$work/man_page_overstrike"
 
 # カーソル位置のコマンド (区切り直前)
@@ -854,12 +864,10 @@ saved_bin=${NANDAKKE_CLAUDE_BIN:-}
 saved_timeout=${NANDAKKE_TIMEOUT:-}
 NANDAKKE_CLAUDE_BIN="$work/bin/slow_claude"
 NANDAKKE_TIMEOUT=1
-_nandakke_now_seconds
-t_start=$reply[1]
+t_start=$EPOCHREALTIME
 nandakke_claude_call 'p' '' >/dev/null 2>/dev/null
 st=$?
-_nandakke_now_seconds
-t_end=$reply[1]
+t_end=$EPOCHREALTIME
 if (( st == 124 )); then pass "claude call timeout status"; else fail "claude call timeout status" "status=$st"; fi
 if (( t_end - t_start < 3 )); then pass "claude call timeout returns quickly"; else fail "claude call timeout returns quickly" "elapsed=$(( t_end - t_start ))"; fi
 NANDAKKE_CLAUDE_BIN=$saved_bin
@@ -868,12 +876,10 @@ NANDAKKE_TIMEOUT=$saved_timeout
 # タイムアウトを上書きされた実行関数にも適用する
 nandakke_claude_exec() { sleep 5; }
 NANDAKKE_TIMEOUT=1
-_nandakke_now_seconds
-t_start=$reply[1]
+t_start=$EPOCHREALTIME
 nandakke_claude_call 'p' '' >/dev/null 2>/dev/null
 st=$?
-_nandakke_now_seconds
-t_end=$reply[1]
+t_end=$EPOCHREALTIME
 if (( st == 124 )); then pass "claude overridden exec timeout status"; else fail "claude overridden exec timeout status" "status=$st"; fi
 if (( t_end - t_start < 3 )); then pass "claude overridden exec timeout returns quickly"; else fail "claude overridden exec timeout returns quickly" "elapsed=$(( t_end - t_start ))"; fi
 NANDAKKE_TIMEOUT=$saved_timeout
@@ -963,8 +969,7 @@ pty_buf=''
 pty_read_until() {
   local name=$1 pattern=$2 timeout=${3:-5}
   local buf='' chunk clean now deadline
-  _nandakke_now_seconds
-  now=$reply[1]
+  now=$EPOCHREALTIME
   deadline=$(( now + timeout ))
   while :; do
     while zpty -r -t "$name" chunk 2>/dev/null; do
@@ -977,8 +982,7 @@ pty_read_until() {
       pty_buf=$buf
       return 0
     fi
-    _nandakke_now_seconds
-    now=$reply[1]
+    now=$EPOCHREALTIME
     if (( now > deadline )); then
       pty_out=$clean
       pty_buf=$buf
@@ -1090,11 +1094,9 @@ if zpty -b "$pty_name" "$pty_cmd"; then
   calls_before_cancel=$(wc -l < "$work/claude_calls")
   pty_drain "$pty_name"
   pty_write "$pty_name" 'grep foo # キャンセル'$'\r'
-  _nandakke_now_seconds
-  cancel_deadline=$(( reply[1] + 3 ))
+  cancel_deadline=$(( EPOCHREALTIME + 3 ))
   while (( $(wc -l < "$work/claude_calls") <= calls_before_cancel )); do
-    _nandakke_now_seconds
-    (( reply[1] > cancel_deadline )) && break
+    (( EPOCHREALTIME > cancel_deadline )) && break
     sleep 0.02
   done
   sleep 0.4

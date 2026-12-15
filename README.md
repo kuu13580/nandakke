@@ -62,7 +62,7 @@ Enter に別の widget が割り当てられている場合は、`#` の対象�
 | `NANDAKKE_MODEL` | `haiku` | claude CLI に渡すモデル |
 | `NANDAKKE_CLAUDE_BIN` | `claude` | claude CLI の実行ファイル |
 | `NANDAKKE_CACHE_DIR` | `${XDG_CACHE_HOME:-$HOME/.cache}/nandakke` | エラーログ (`last-error.log`) の置き場所 |
-| `NANDAKKE_MAX_MAN_CHARS` | `400000` | AI に渡す man の合計文字数の上限 |
+| `NANDAKKE_MAX_MAN_CHARS` | `500000` | AI に渡す man の合計文字数の上限 (haiku の入力上限に収まる目安。curl の man 約 28 万文字で約 8.2 万トークン) |
 | `NANDAKKE_PACKAGED_DIRS` | `/bin /usr/bin /sbin /usr/sbin` | `--help` を実行してよいコマンドのディレクトリ |
 | `NANDAKKE_SUBCOMMAND_COMMANDS` | `git docker podman systemctl journalctl kubectl helm cargo npm yarn pnpm gh rustup` | `cmd-sub` の man を先に探すコマンド |
 | `NANDAKKE_ENTER_SUPPRESS_SECONDS` | `0.3` | 書き換え直後の Enter を捨てる秒数 |

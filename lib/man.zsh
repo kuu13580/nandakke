@@ -25,29 +25,10 @@ nandakke_man_target() {
 
 _nandakke_man_strip_overstrike() {
   emulate -L zsh
-  local s=$1 out='' ch next i=1 len=${#1}
-  while (( i <= len )); do
-    ch=${s[i]}
-    if [[ $ch == $'\b' ]]; then
-      next=${s[i+1]}
-      if [[ -n $next ]]; then
-        if [[ $out == *"$next" && ${out[-1]} == "$next" ]]; then
-          :
-        elif [[ ${out[-1]} == '_' ]]; then
-          out=${out%?}${next}
-        else
-          out+=$next
-        fi
-        (( i += 2 ))
-        continue
-      fi
-      (( i++ ))
-      continue
-    fi
-    out+=$ch
-    (( i++ ))
-  done
-  reply=("$out")
+  local s=$1
+  # 太字 (X\bX) と下線 (_\bX) は「1文字 + \b」を消すと X だけが残る。文字ごとのループは man 全文で数十秒かかる
+  [[ $s == *$'\b'* ]] && s=${s//?$'\b'/}
+  reply=("$s")
 }
 
 nandakke_man_command_path() {
@@ -176,7 +157,7 @@ nandakke_man_gather_from_tokens() {
   for size in "${page_sizes[@]}"; do
     (( total += size ))
   done
-  max=${NANDAKKE_MAX_MAN_CHARS:-400000}
+  max=${NANDAKKE_MAX_MAN_CHARS:-500000}
   while (( total > max )); do
     max_i=0
     max_size=-1

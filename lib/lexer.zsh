@@ -1,22 +1,5 @@
-nandakke_lex_tokens() {
-  emulate -L zsh
-  reply=(${(Z+c+)${1}})
-}
-
 nandakke_lex_is_comment_token() {
   [[ $1 == '#'* ]]
-}
-
-nandakke_lex_last_is_comment() {
-  emulate -L zsh
-  local text=$1
-  while [[ $text == *$'\n' ]]; do
-    text=${text%$'\n'}
-  done
-  local -a tokens
-  tokens=(${(Z+c+)text})
-  (( ${#tokens} )) || return 1
-  nandakke_lex_is_comment_token "${tokens[-1]}"
 }
 
 _nandakke_lex_is_separator() {
@@ -53,6 +36,21 @@ _nandakke_lex_is_wrapper() {
     sudo|doas|env|nohup|time|nice|command|exec|xargs|timeout) return 0 ;;
   esac
   return 1
+}
+
+_nandakke_lex_command_prefix_kind() {
+  emulate -L zsh
+  if _nandakke_lex_is_assignment "$1"; then
+    reply=(assignment)
+  elif _nandakke_lex_is_wrapper "$1"; then
+    reply=(wrapper)
+  elif _nandakke_lex_is_header_keyword "$1"; then
+    reply=(header)
+  elif _nandakke_lex_is_reserved_word "$1"; then
+    reply=(reserved)
+  else
+    reply=(command)
+  fi
 }
 
 # ラッパーに続く、中のコマンドより前の引数 (オプションとその値) の数を返す
@@ -172,30 +170,30 @@ _nandakke_lex_wrapper_args() {
 _nandakke_lex_extract_record() {
   emulate -L zsh
   local -a raw=("$@")
-  local i=1 n=${#raw} tok unq cmd sub=''
+  local i=1 n=${#raw} tok unq cmd sub='' kind
   (( n )) || return 1
   while (( i <= n )); do
     unq=${(Q)raw[i]}
-    if _nandakke_lex_is_assignment "$unq"; then
-      (( i++ ))
-      continue
-    fi
-    if _nandakke_lex_is_wrapper "$unq"; then
-      if (( i < n )); then
-        _nandakke_lex_wrapper_args "$unq" "${(@)raw[$((i+1)),$n]}"
-        i=$(( i + 1 + reply[1] ))
-      else
+    _nandakke_lex_command_prefix_kind "$unq"
+    kind=$reply[1]
+    case $kind in
+      assignment|reserved)
         (( i++ ))
-      fi
-      continue
-    fi
-    if _nandakke_lex_is_reserved_word "$unq"; then
-      if _nandakke_lex_is_header_keyword "$unq"; then
+        continue
+        ;;
+      header)
         return 1
-      fi
-      (( i++ ))
-      continue
-    fi
+        ;;
+      wrapper)
+        if (( i < n )); then
+          _nandakke_lex_wrapper_args "$unq" "${(@)raw[$((i+1)),$n]}"
+          i=$(( i + 1 + reply[1] ))
+        else
+          (( i++ ))
+        fi
+        continue
+        ;;
+    esac
     break
   done
   (( i <= n )) || return 1
@@ -261,13 +259,6 @@ nandakke_lex_commands_from_tokens() {
     _nandakke_lex_extract_record "${clean[@]}" && records+=("${reply[@]}")
   fi
   reply=("${records[@]}")
-}
-
-nandakke_lex_commands() {
-  emulate -L zsh
-  local -a tokens
-  tokens=(${(Z+c+)${1}})
-  nandakke_lex_commands_from_tokens "${tokens[@]}"
 }
 
 _nandakke_lex_find_literal() {
@@ -336,22 +327,68 @@ _nandakke_lex_token_span() {
   reply=("$start" "$end" "$(( end + 1 ))")
 }
 
+typeset -ga _nandakke_lex_span_tokens _nandakke_lex_span_starts _nandakke_lex_span_ends
+
+nandakke_lex_split_spans() {
+  emulate -L zsh
+  local text=$1 pos=1 i n
+  local -a tokens
+  tokens=(${(Z+c+)text})
+  _nandakke_lex_span_tokens=("${tokens[@]}")
+  _nandakke_lex_span_starts=()
+  _nandakke_lex_span_ends=()
+  n=${#tokens}
+  for (( i=1; i<=n; i++ )); do
+    _nandakke_lex_token_span "$text" "$pos" "${tokens[i]}"
+    _nandakke_lex_span_starts+=("$reply[1]")
+    _nandakke_lex_span_ends+=("$reply[2]")
+    pos=$reply[3]
+  done
+}
+
+# 引数: text, トークン数, tokens, starts, ends, newtok (各 n 個)
+nandakke_lex_join_spans() {
+  emulate -L zsh
+  local text=$1
+  local -i n=$2
+  local out='' cursor=1
+  local -i i
+  if (( n == 0 )); then
+    reply=("$text")
+    return 0
+  fi
+  local -a all=("${@[3,-1]}")
+  local -a tokens=("${(@)all[1,$n]}")
+  local -a starts=("${(@)all[$((n+1)),$((2*n))]}")
+  local -a ends=("${(@)all[$((2*n+1)),$((3*n))]}")
+  local -a newtok=("${(@)all[$((3*n+1)),$((4*n))]}")
+  for (( i=1; i<=n; i++ )); do
+    if (( starts[i] > cursor )); then
+      out+=${text[$cursor,$(( starts[i] - 1 ))]}
+    fi
+    if [[ ${newtok[i]} == "${tokens[i]}" ]]; then
+      out+=${text[$starts[i],$ends[i]]}
+    else
+      out+=${newtok[i]}
+    fi
+    cursor=$(( ends[i] + 1 ))
+  done
+  if (( cursor <= ${#text} )); then
+    out+=${text[$cursor,-1]}
+  fi
+  reply=("$out")
+}
+
 nandakke_lex_command_at_cursor() {
   emulate -L zsh
   local buf=$1 cursor=$2 cpos
   (( cursor >= 0 )) || return 1
-  local -a tokens ends starts
-  tokens=(${(Z+c+)buf})
+  nandakke_lex_split_spans "$buf"
+  local -a tokens=("${_nandakke_lex_span_tokens[@]}")
+  local -a starts=("${_nandakke_lex_span_starts[@]}")
+  local -a ends=("${_nandakke_lex_span_ends[@]}")
   (( ${#tokens} )) || return 1
-  local pos=1 i n tok
-  local -a span
-  for (( i=1; i<=${#tokens}; i++ )); do
-    _nandakke_lex_token_span "$buf" "$pos" "${tokens[i]}"
-    span=("${reply[@]}")
-    starts+=("${span[1]}")
-    ends+=("${span[2]}")
-    pos=${span[3]}
-  done
+  local i n tok
   n=${#tokens}
   local -a seg_first seg_last seg_start seg_end
   local in_seg=0 first=0 last=0
@@ -414,9 +451,9 @@ nandakke_lex_command_at_cursor() {
     done
     (( chosen )) || chosen=1
   fi
-  local -a seg_tokens expanded records
-  seg_tokens=("${(@)tokens[${seg_first[chosen]},${seg_last[chosen]}]}")
-  nandakke_alias_expand_tokens "${seg_tokens[@]}"
+  local -a expanded records
+  local segment_text=${buf[${seg_start[chosen]},${seg_end[chosen]}]}
+  nandakke_alias_expand_buffer "$segment_text"
   expanded=("${reply[@]}")
   nandakke_lex_commands_from_tokens "${expanded[@]}"
   records=("${reply[@]}")

@@ -12,8 +12,7 @@ nandakke-explain() {
   [[ $NANDAKKE_AI_STATUS == ok ]] || return 0
   nandakke_mask_restore "$NANDAKKE_AI_RESULT"
   nandakke_render_lines "$reply[1]"
-  zle -I
-  print -rl -- "${reply[@]}"
+  nandakke_show_lines "${reply[@]}"
   return 0
 }
 
@@ -57,8 +56,7 @@ nandakke-man() {
 
 nandakke-rewrite() {
   emulate -L zsh
-  _nandakke_now_seconds
-  if nandakke_rewrite_enter_suppressed "$reply[1]"; then
+  if nandakke_rewrite_enter_suppressed "$EPOCHREALTIME"; then
     return 0
   fi
   if [[ ${CONTEXT:-start} != start || -n ${PREBUFFER:-} ]]; then
@@ -84,8 +82,7 @@ nandakke-rewrite() {
   [[ $NANDAKKE_AI_STATUS == ok ]] || return 0
   if ! nandakke_parse_rewrite_output "$NANDAKKE_AI_RESULT"; then
     nandakke_report_error "${NANDAKKE_REWRITE_ERROR:-AI の応答を解釈できませんでした}"
-    zle -I
-    print -rl -- "${reply[@]}"
+    nandakke_show_lines "${reply[@]}"
     return 0
   fi
   nandakke_mask_restore "$NANDAKKE_REWRITE_EXPLANATION"
@@ -105,12 +102,10 @@ nandakke-rewrite() {
   if (( leftover )); then
     nandakke_report_error '伏せた値の目印を元に戻せないため、書き換えませんでした'
     lines+=("${reply[@]}")
-    zle -I
-    print -rl -- "${lines[@]}"
+    nandakke_show_lines "${lines[@]}"
     return 0
   fi
-  zle -I
-  print -rl -- "${lines[@]}"
+  nandakke_show_lines "${lines[@]}"
   if [[ $NANDAKKE_REWRITE_KIND == command ]]; then
     BUFFER=$NANDAKKE_REWRITE_OUTPUT_COMMAND
     CURSOR=${#BUFFER}

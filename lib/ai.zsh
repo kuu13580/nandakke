@@ -37,8 +37,7 @@ nandakke_ai_call_widget() {
   if (( flag || st == 130 )); then
     [[ -n $errfile ]] && _nandakke_remove_file "$errfile"
     NANDAKKE_AI_STATUS=cancelled
-    zle -I
-    print -r -- "nandakke: 中止しました"
+    nandakke_show_lines "nandakke: 中止しました"
     return 0
   fi
   if (( st != 0 )); then
@@ -64,16 +63,14 @@ nandakke_ai_call_widget() {
     nandakke_strip_control_chars "${err}"
     nandakke_report_error "$reply[1]"
     NANDAKKE_AI_STATUS=error
-    zle -I
-    print -rl -- "${reply[@]}"
+    nandakke_show_lines "${reply[@]}"
     return 0
   fi
   [[ -n $errfile ]] && _nandakke_remove_file "$errfile"
   if ! nandakke_claude_parse_json "$json"; then
     nandakke_report_error "${NANDAKKE_CLAUDE_ERROR:-claude の応答を解釈できませんでした}"
     NANDAKKE_AI_STATUS=error
-    zle -I
-    print -rl -- "${reply[@]}"
+    nandakke_show_lines "${reply[@]}"
     return 0
   fi
   NANDAKKE_AI_RESULT=$NANDAKKE_CLAUDE_RESULT
