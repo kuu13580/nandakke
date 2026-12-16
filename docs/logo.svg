@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="nandakke logo">
+  <rect width="512" height="512" rx="96" fill="#101018"/>
+  <rect x="56" y="96" width="400" height="320" rx="36" fill="#14141f" stroke="#343442" stroke-width="18"/>
+  <line x1="65" y1="176" x2="447" y2="176" stroke="#343442" stroke-width="10"/>
+  <circle cx="108" cy="136" r="13" fill="#f2a950"/>
+  <circle cx="150" cy="136" r="13" fill="#4fe3b1"/>
+  <circle cx="192" cy="136" r="13" fill="#f2a950"/>
+  <path d="M238 238a47 45 0 1 1 47 45v26" fill="none" stroke="#4fe3b1" stroke-width="34" stroke-linecap="round"/>
+  <circle cx="285" cy="358" r="17" fill="#4fe3b1"/>
+  <polyline points="104,336 140,368 104,400" fill="none" stroke="#f2a950" stroke-width="17" stroke-linecap="round" stroke-linejoin="round"/>
+  <line x1="166" y1="400" x2="218" y2="400" stroke="#f2a950" stroke-width="17" stroke-linecap="round"/>
+</svg>
