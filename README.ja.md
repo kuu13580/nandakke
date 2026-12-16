@@ -71,11 +71,13 @@ flowchart LR
 
 必要なもの: zsh (5.9 で確認)、`claude` CLI (ログイン済み。既定のモデルは `haiku`)、`man`、`less`。ほかの依存はありません。
 
-リポジトリを clone するか GitHub の Releases から取得して展開し、`.zshrc` に `source` 行を書きます。`.zshrc` は nandakke からは変更しません。
-
 ```zsh
-source /path/to/nandakke/nandakke.zsh
+git clone https://github.com/kuu13580/nandakke ~/.nandakke
+# ~/.zshrc に追加
+source ~/.nandakke/nandakke.zsh
 ```
+
+`.zshrc` は nandakke からは変更しません。
 
 ## キー
 
@@ -91,7 +93,7 @@ source /path/to/nandakke/nandakke.zsh
 
 ```zsh
 export NANDAKKE_NO_DEFAULT_KEYS=1
-source /path/to/nandakke/nandakke.zsh
+source ~/.nandakke/nandakke.zsh
 bindkey '^[e' nandakke-explain
 bindkey '^[h' nandakke-man
 bindkey '^M' nandakke-rewrite

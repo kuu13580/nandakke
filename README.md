@@ -74,11 +74,13 @@ Values that look like secrets become markers like `<伏せ1:トークン>` befor
 
 Requires zsh (tested on 5.9), the `claude` CLI (logged in; `haiku` by default), `man` and `less`. No other dependencies.
 
-Clone the repository or download a release, then add one line to `.zshrc`. nandakke never edits `.zshrc` itself.
-
 ```zsh
-source /path/to/nandakke/nandakke.zsh
+git clone https://github.com/kuu13580/nandakke ~/.nandakke
+# add to ~/.zshrc
+source ~/.nandakke/nandakke.zsh
 ```
+
+nandakke never edits `.zshrc` itself.
 
 ## Keys
 
@@ -92,7 +94,7 @@ To choose your own keys, set `NANDAKKE_NO_DEFAULT_KEYS=1` before `source`:
 
 ```zsh
 export NANDAKKE_NO_DEFAULT_KEYS=1
-source /path/to/nandakke/nandakke.zsh
+source ~/.nandakke/nandakke.zsh
 bindkey '^[e' nandakke-explain
 bindkey '^[h' nandakke-man
 bindkey '^M' nandakke-rewrite
