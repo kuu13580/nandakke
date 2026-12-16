@@ -1,19 +1,35 @@
-# nandakke
+<div align="center">
 
-English | [日本語](README.ja.md)
+<img src="docs/logo.svg" width="128" alt="nandakke logo">
 
-> *nandakke* (なんだっけ) — Japanese for "wait, what was that again?"
+<h1>nandakke</h1>
+
+<p><em>nandakke</em> (なんだっけ) — Japanese for "wait, what was that again?"</p>
+
+<p>
+  <img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue">
+  <img alt="zsh 5.9 tested" src="https://img.shields.io/badge/zsh-5.9%20tested-informational">
+  <img alt="Claude CLI haiku" src="https://img.shields.io/badge/Claude%20CLI-haiku-orange">
+</p>
+
+<p>English | <a href="README.ja.md">日本語</a></p>
+
+<p><a href="#features">Features</a> · <a href="#install">Install</a> · <a href="#keys">Keys</a> · <a href="#configuration">Configuration</a> · <a href="#license">License</a></p>
+
+</div>
 
 You pasted a command from a runbook. What does `-fsSL` do? Is `-xzf` going to overwrite anything? **nandakke answers inside your prompt, before you run it**, and rewrites the line when you ask in plain words.
 
 > [!NOTE]
 > Explanations and rewrite notes are written in Japanese for now.
 
+<p align="center">
+  <img src="docs/explain.gif" alt="Alt+E explains tar -xzf backup.tgz -C /tmp">
+</p>
+
 ## Features
 
 ### Explain — `Alt+E`
-
-![Alt+E explains tar -xzf backup.tgz -C /tmp](docs/explain.gif)
 
 Every part of the line, one entry each. Put the cursor on an option to explain only that option.
 
@@ -121,7 +137,10 @@ If Enter was already bound to another widget, nandakke calls it whenever the lin
 | `NANDAKKE_CACHE_DIR` | `${XDG_CACHE_HOME:-$HOME/.cache}/nandakke` | Location of `last-error.log` |
 | `NANDAKKE_NO_DEFAULT_KEYS` | `0` | `1` to skip the default key bindings |
 
-## Secret masking
+<a id="secret-masking"></a>
+
+<details>
+<summary><b>Secret masking</b></summary>
 
 Before sending, secret-looking values in the command, its alias expansion and the wish are replaced with markers. The same value always gets the same marker. Masked:
 
@@ -144,6 +163,8 @@ Not masked:
 - man and `--help` output, which is sent as-is. Scripts given by path (`./deploy.sh`) are explained from model knowledge only; their contents are not sent
 
 If the rewritten command contains an unknown or broken marker, the line is left unchanged and the reason is shown. Errors are written to `~/.cache/nandakke/last-error.log` without the command or values.
+
+</details>
 
 ## Cost
 

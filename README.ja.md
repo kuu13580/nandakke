@@ -1,16 +1,32 @@
-# nandakke
+<div align="center">
 
-[English](README.md) | 日本語
+<img src="docs/logo.svg" width="128" alt="nandakke logo">
 
-> *なんだっけ* — 「これ何だっけ？」をその場で。
+<h1>nandakke</h1>
+
+<p><em>なんだっけ</em> — 「これ何だっけ？」をその場で。</p>
+
+<p>
+  <img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue">
+  <img alt="zsh 5.9 tested" src="https://img.shields.io/badge/zsh-5.9%20tested-informational">
+  <img alt="Claude CLI haiku" src="https://img.shields.io/badge/Claude%20CLI-haiku-orange">
+</p>
+
+<p><a href="README.md">English</a> | 日本語</p>
+
+<p><a href="#できること">できること</a> · <a href="#導入">導入</a> · <a href="#キー">キー</a> · <a href="#設定">設定</a> · <a href="#ライセンス">ライセンス</a></p>
+
+</div>
 
 手順書から貼ったコマンド。`-fsSL` って何？ `-xzf` で上書きされない？ **nandakke は実行する前に、入力欄のまま答えます。** 言葉で頼めば、その行を書き換えます。
+
+<p align="center">
+  <img src="docs/explain.gif" alt="tar -xzf backup.tgz -C /tmp を Alt+E で解説">
+</p>
 
 ## できること
 
 ### 解説 — `Alt+E`
-
-![tar -xzf backup.tgz -C /tmp を Alt+E で解説](docs/explain.gif)
 
 行の部分ごとに1項目ずつ。カーソルをオプションに置けば、そのオプションだけを詳しく。
 
@@ -120,7 +136,10 @@ Enter に別の widget が割り当てられている場合は、`#` の対象�
 | `NANDAKKE_VERBOSE` | `0` | `1` でトークン数の入力・出力の内訳も出す |
 | `NANDAKKE_NO_DEFAULT_KEYS` | `0` | `1` で既定のキー割り当てをしない |
 
-## マスキングの規則
+<a id="マスキングの規則"></a>
+
+<details>
+<summary><b>マスキングの規則</b></summary>
 
 AI に送る前に、入力されたコマンド・alias 展開後・希望の中の秘密らしい値を `<伏せ1:パスワード>` のような目印に置き換えます。返ってきた書き換え後のコマンドと解説の両方で、目印を元の値に戻します。同じ値には同じ目印を使います。
 
@@ -147,6 +166,8 @@ AI に送る前に、入力されたコマンド・alias 展開後・希望の�
 書き換え後のコマンドに知らない目印や壊れた目印が残ったときは、書き換えずに理由を表示します。希望で不要になった目印がコマンドから消えるのは問題ありません。
 
 解説の下には伏せた値の件数を表示します (`NANDAKKE_META=plain` では `伏せて送った値: n 件`。0 件のときは表示しません)。エラーログにはコマンドや元の値は書きません。失敗したときは原因とログの場所 (`~/.cache/nandakke/last-error.log`) を表示します。
+
+</details>
 
 ## コスト
 
