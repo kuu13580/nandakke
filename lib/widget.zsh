@@ -2,6 +2,12 @@ nandakke-explain() {
   emulate -L zsh
   local buf=$BUFFER cursor=$CURSOR
   [[ -n ${buf//[[:space:]]/} ]] || return 0
+  # 「# 希望」だけの行は解説するコマンドが無いので、空のコマンドを AI に送らない
+  nandakke_lex_strip_comment_lines "$buf"
+  if [[ -z ${reply[1]//[[:space:]]/} ]]; then
+    nandakke_show_lines "nandakke: 解説するコマンドがありません (# の後の希望は Enter で生成できます)"
+    return 0
+  fi
   nandakke_man_gather "$buf"
   local expanded=$NANDAKKE_MAN_EXPANDED material=$NANDAKKE_MAN_MATERIAL
   local option=''

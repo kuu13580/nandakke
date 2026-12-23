@@ -430,6 +430,7 @@ check_rewrite "rewrite replace desire" 'grep -r foo # 再帰じゃなくてカ�
 check_rewrite "chained rewrite after replacement" 'grep -r foo # -w も' rewrite 'grep -r foo' '-w も'
 check_rewrite "generate target" '# .ts だけ' generate '' '.ts だけ'
 check_rewrite "generate with leading spaces" '  # ls を詳しく' generate '' 'ls を詳しく'
+check_rewrite "generate with no space after #" '#ls を詳しく' generate '' 'ls を詳しく'
 check_rewrite "quote hash not target" 'echo "#"' none
 check_rewrite "single quote hash not target" "echo '#'" none
 check_rewrite "url hash not target" 'curl https://x/#frag' none
@@ -1479,6 +1480,19 @@ if zpty -b "$pty_name" "$pty_cmd"; then
     pass "pty rewrite sends no secret to claude"
   else
     fail "pty rewrite sends no secret to claude" "args=$(cat -- "$work/claude_pty_args" 2>/dev/null) stdin=$(cat -- "$work/claude_stdin" 2>/dev/null)"
+  fi
+
+  pty_write "$pty_name" $'\x15'
+  sleep 0.1
+  pty_drain "$pty_name"
+  calls_before_comment_explain=$(wc -l < "$work/claude_calls")
+  pty_write "$pty_name" '#ファイルをサイズ順に'
+  sleep 0.1
+  pty_write "$pty_name" $'\x1be'
+  if pty_read_until "$pty_name" '解説するコマンドがありません' 5 && [[ $(wc -l < "$work/claude_calls") == $calls_before_comment_explain ]]; then
+    pass "pty explain on comment-only line does not call ai"
+  else
+    fail "pty explain on comment-only line does not call ai" "calls=$(wc -l < "$work/claude_calls") want=$calls_before_comment_explain out=[$pty_out]"
   fi
 
   pty_write "$pty_name" $'\x15'
