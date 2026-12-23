@@ -2,10 +2,9 @@ nandakke-explain() {
   emulate -L zsh
   local buf=$BUFFER cursor=$CURSOR
   [[ -n ${buf//[[:space:]]/} ]] || return 0
-  # 「# 希望」だけの行は解説するコマンドが無いので、空のコマンドを AI に送らない
   nandakke_lex_strip_comment_lines "$buf"
   if [[ -z ${reply[1]//[[:space:]]/} ]]; then
-    nandakke_show_lines "nandakke: 解説するコマンドがありません (# の後の希望は Enter で生成できます)"
+    nandakke_show_lines "nandakke: 解説するコマンドがありません"
     return 0
   fi
   nandakke_man_gather "$buf"
@@ -71,7 +70,7 @@ nandakke-rewrite() {
     zle ${NANDAKKE_ENTER_FALLBACK:-accept-line}
     return 0
   fi
-  if ! nandakke_rewrite_analyze "$BUFFER" || nandakke_rewrite_history_match "$BUFFER"; then
+  if ! nandakke_rewrite_analyze "$BUFFER" || nandakke_rewrite_history_match "$BUFFER" "$HISTNO" "$HISTCMD"; then
     zle ${NANDAKKE_ENTER_FALLBACK:-accept-line}
     return 0
   fi

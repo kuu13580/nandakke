@@ -1699,6 +1699,26 @@ if zpty -b "$pty_name2" "$pty_cmd2"; then
     fail "pty history recalled line executes without ai" "calls=$(wc -l < "$work/claude_calls") want=$calls_before ran=$(cat -- "$work/grep_ran" 2>/dev/null) out=[$pty_out]"
   fi
 
+  # 履歴と同じ行でも、打ち直したものは書き換える
+  pty_write "$pty_name2" 'print -s "#ls を詳しく"'$'\n'
+  pty_read_until "$pty_name2" 'N2> ' 3 >/dev/null 2>&1 || true
+  pty_write "$pty_name2" '[[ -n ${history[(Re)#ls を詳しく]} ]] && print -r -- HIST'"''"'_OK'$'\n'
+  if ! pty_read_until "$pty_name2" 'HIST_OK' 5; then
+    fail "pty typed wish matching history is still rewritten" "history entry not added: [$pty_out]"
+  fi
+  pty_read_until "$pty_name2" 'N2> ' 3 >/dev/null 2>&1 || true
+  calls_before=$(wc -l < "$work/claude_calls")
+  pty_drain "$pty_name2"
+  pty_write "$pty_name2" '#ls を詳しく'$'\r'
+  if pty_read_until "$pty_name2" '詳細を表示します。' 5 && [[ $(wc -l < "$work/claude_calls") == $(( calls_before + 1 )) ]]; then
+    pass "pty typed wish matching history is still rewritten"
+  else
+    fail "pty typed wish matching history is still rewritten" "calls=$(wc -l < "$work/claude_calls") want=$(( calls_before + 1 )) out=[$pty_out]"
+  fi
+  sleep 0.1
+  pty_write "$pty_name2" $'\x15'
+  sleep 0.1
+
   # Alt+H カーソルがパイプの直前
   pty_read_until "$pty_name2" 'N2> ' 3 >/dev/null 2>&1 || true
   pty_drain "$pty_name2"

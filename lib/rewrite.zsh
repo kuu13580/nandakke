@@ -134,8 +134,11 @@ nandakke_rewrite_set_guard() {
 
 nandakke_rewrite_history_match() {
   emulate -L zsh
-  local line=$1
+  local line=$1 histno=${2:-0} histcmd=${3:-0}
   [[ -n ${line//[[:space:]]/} ]] || return 1
   (( ${+history} )) || return 1
-  [[ -n ${history[(Re)$line]} ]]
+  # 打ち直した行が過去の履歴と同じなだけなら書き換える。↑・Ctrl+R で戻した行だけを除く
+  [[ $histno == <-> && $histcmd == <-> ]] || return 1
+  (( histno > 0 && histno < histcmd )) || return 1
+  [[ ${history[$histno]-} == "$line" ]]
 }
