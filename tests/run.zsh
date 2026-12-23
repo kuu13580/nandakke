@@ -430,6 +430,7 @@ check_rewrite "rewrite replace desire" 'grep -r foo # 再帰じゃなくてカ�
 check_rewrite "chained rewrite after replacement" 'grep -r foo # -w も' rewrite 'grep -r foo' '-w も'
 check_rewrite "generate target" '# .ts だけ' generate '' '.ts だけ'
 check_rewrite "generate with leading spaces" '  # ls を詳しく' generate '' 'ls を詳しく'
+check_rewrite "generate with no space after #" '#ls を詳しく' generate '' 'ls を詳しく'
 check_rewrite "quote hash not target" 'echo "#"' none
 check_rewrite "single quote hash not target" "echo '#'" none
 check_rewrite "url hash not target" 'curl https://x/#frag' none
@@ -1484,6 +1485,19 @@ if zpty -b "$pty_name" "$pty_cmd"; then
   pty_write "$pty_name" $'\x15'
   sleep 0.1
   pty_drain "$pty_name"
+  calls_before_comment_explain=$(wc -l < "$work/claude_calls")
+  pty_write "$pty_name" '#ファイルをサイズ順に'
+  sleep 0.1
+  pty_write "$pty_name" $'\x1be'
+  if pty_read_until "$pty_name" '解説するコマンドがありません' 5 && [[ $(wc -l < "$work/claude_calls") == $calls_before_comment_explain ]]; then
+    pass "pty explain on comment-only line does not call ai"
+  else
+    fail "pty explain on comment-only line does not call ai" "calls=$(wc -l < "$work/claude_calls") want=$calls_before_comment_explain out=[$pty_out]"
+  fi
+
+  pty_write "$pty_name" $'\x15'
+  sleep 0.1
+  pty_drain "$pty_name"
   pty_write "$pty_name" '_nandakke_rewrite_guard_until=0'$'\n'
   pty_read_until "$pty_name" 'NDK> ' 3 >/dev/null 2>&1 || true
   pty_drain "$pty_name"
@@ -1684,6 +1698,26 @@ if zpty -b "$pty_name2" "$pty_cmd2"; then
   else
     fail "pty history recalled line executes without ai" "calls=$(wc -l < "$work/claude_calls") want=$calls_before ran=$(cat -- "$work/grep_ran" 2>/dev/null) out=[$pty_out]"
   fi
+
+  # 履歴と同じ行でも、打ち直したものは書き換える
+  pty_write "$pty_name2" 'print -s "#ls を詳しく"'$'\n'
+  pty_read_until "$pty_name2" 'N2> ' 3 >/dev/null 2>&1 || true
+  pty_write "$pty_name2" '[[ -n ${history[(Re)#ls を詳しく]} ]] && print -r -- HIST'"''"'_OK'$'\n'
+  if ! pty_read_until "$pty_name2" 'HIST_OK' 5; then
+    fail "pty typed wish matching history is still rewritten" "history entry not added: [$pty_out]"
+  fi
+  pty_read_until "$pty_name2" 'N2> ' 3 >/dev/null 2>&1 || true
+  calls_before=$(wc -l < "$work/claude_calls")
+  pty_drain "$pty_name2"
+  pty_write "$pty_name2" '#ls を詳しく'$'\r'
+  if pty_read_until "$pty_name2" '詳細を表示します。' 5 && [[ $(wc -l < "$work/claude_calls") == $(( calls_before + 1 )) ]]; then
+    pass "pty typed wish matching history is still rewritten"
+  else
+    fail "pty typed wish matching history is still rewritten" "calls=$(wc -l < "$work/claude_calls") want=$(( calls_before + 1 )) out=[$pty_out]"
+  fi
+  sleep 0.1
+  pty_write "$pty_name2" $'\x15'
+  sleep 0.1
 
   # Alt+H カーソルがパイプの直前
   pty_read_until "$pty_name2" 'N2> ' 3 >/dev/null 2>&1 || true

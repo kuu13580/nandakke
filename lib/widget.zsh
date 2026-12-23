@@ -2,6 +2,11 @@ nandakke-explain() {
   emulate -L zsh
   local buf=$BUFFER cursor=$CURSOR
   [[ -n ${buf//[[:space:]]/} ]] || return 0
+  nandakke_lex_strip_comment_lines "$buf"
+  if [[ -z ${reply[1]//[[:space:]]/} ]]; then
+    nandakke_show_lines "nandakke: 解説するコマンドがありません"
+    return 0
+  fi
   nandakke_man_gather "$buf"
   local expanded=$NANDAKKE_MAN_EXPANDED material=$NANDAKKE_MAN_MATERIAL
   local option=''
@@ -65,7 +70,7 @@ nandakke-rewrite() {
     zle ${NANDAKKE_ENTER_FALLBACK:-accept-line}
     return 0
   fi
-  if ! nandakke_rewrite_analyze "$BUFFER" || nandakke_rewrite_history_match "$BUFFER"; then
+  if ! nandakke_rewrite_analyze "$BUFFER" || nandakke_rewrite_history_match "$BUFFER" "$HISTNO" "$HISTCMD"; then
     zle ${NANDAKKE_ENTER_FALLBACK:-accept-line}
     return 0
   fi
